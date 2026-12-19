@@ -1,4 +1,6 @@
 #include "HuffmanTree.h"
+#include "BitReader.h"
+#include "BitWriter.h"
 #include "MinHeap.h"
 #include <iomanip>
 #include <sstream>
@@ -190,6 +192,104 @@ void HuffmanTree::printSideways(ostream& out) const {
         return;
     }
     printSubtreeSideways(root, out, 0, "");
+}
+
+void HuffmanTree::writeNodeToBits(const HuffmanNode* node, BitWriter& writer, bool wordMode) const {
+    if (node->isLeaf()) {
+        writer.writeBit(1);
+        if (wordMode) {
+            if (node->symbol.empty() || node->symbol.size() > 255) {
+                throw runtime_error("Word-mode symbol length out of range (1..255): " + to_string(node->symbol.size()));
+            }
+            writer.writeByte(static_cast<uint8_t>(node->symbol.size()));
+            for (size_t i = 0; i < node->symbol.size(); i++) {
+                writer.writeByte(static_cast<uint8_t>(node->symbol[i]));
+            }
+        } else {
+            writer.writeByte(static_cast<uint8_t>(node->symbol[0]));
+        }
+        return;
+    }
+
+    writer.writeBit(0);
+    writeNodeToBits(node->left, writer, wordMode);
+    writeNodeToBits(node->right, writer, wordMode);
+}
+
+void HuffmanTree::writeToBits(BitWriter& writer, bool wordMode) const {
+    if (root == nullptr) {
+        throw runtime_error("Cannot serialize an empty HuffmanTree.");
+    }
+    writeNodeToBits(root, writer, wordMode);
+}
+
+HuffmanNode* HuffmanTree::readNodeFromBits(
+    BitReader& reader,
+    bool wordMode,
+    int depth,
+    int& nextInternalOrder,
+    bool seenBytes[256],
+    int& totalLeaves
+) {
+    // A valid Huffman tree on any 64-bit input size cannot exceed Fibonacci depth 92;
+    // capping depth at 4096 stops corrupted streams of 0-bits from overflowing the stack.
+    const int MAX_TREE_DEPTH = 4096;
+    if (depth > MAX_TREE_DEPTH) {
+        throw runtime_error("Damaged file: Huffman tree depth exceeds limit (" + to_string(MAX_TREE_DEPTH) + ").");
+    }
+
+    int nodeTypeBit = reader.readBit();
+    if (nodeTypeBit == 1) {
+        string symbol;
+        if (wordMode) {
+            uint8_t symbolLength = reader.readByte();
+            if (symbolLength == 0) {
+                throw runtime_error("Damaged file: zero-length symbol in Huffman tree.");
+            }
+            symbol.resize(symbolLength);
+            for (int i = 0; i < static_cast<int>(symbolLength); i++) {
+                symbol[i] = static_cast<char>(reader.readByte());
+            }
+        } else {
+            uint8_t byteValue = reader.readByte();
+            if (seenBytes[byteValue]) {
+                throw runtime_error("Damaged file: duplicate byte symbol in Huffman tree (" + to_string(static_cast<int>(byteValue)) + ").");
+            }
+            seenBytes[byteValue] = true;
+            symbol.assign(1, static_cast<char>(byteValue));
+        }
+
+        int leafOrder = totalLeaves;
+        totalLeaves++;
+        return new HuffmanNode(symbol, 0, leafOrder);
+    }
+
+    HuffmanNode* leftChild = readNodeFromBits(reader, wordMode, depth + 1, nextInternalOrder, seenBytes, totalLeaves);
+    HuffmanNode* rightChild = nullptr;
+    try {
+        rightChild = readNodeFromBits(reader, wordMode, depth + 1, nextInternalOrder, seenBytes, totalLeaves);
+    } catch (...) {
+        destroySubtree(leftChild);
+        throw;
+    }
+
+    int internalOrder = nextInternalOrder;
+    nextInternalOrder++;
+    return new HuffmanNode(0, internalOrder, leftChild, rightChild);
+}
+
+void HuffmanTree::readFromBits(BitReader& reader, bool wordMode) {
+    clear();
+
+    bool seenBytes[256] = {false};
+    int totalLeaves = 0;
+    int nextInternalOrder = 0;
+
+    root = readNodeFromBits(reader, wordMode, 0, nextInternalOrder, seenBytes, totalLeaves);
+    leafCount = totalLeaves;
+    codesByOrder.assign(leafCount, "");
+    byteCodes.assign(256, "");
+    buildCodeTable(root, "");
 }
 
 string HuffmanTree::formatSymbol(const string& symbol) {

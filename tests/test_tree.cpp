@@ -5,6 +5,8 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include "BitReader.h"
+#include "BitWriter.h"
 #include "HuffmanTree.h"
 
 using namespace std;
@@ -147,10 +149,64 @@ void testErrorAndFormattingCases() {
     cout << "Status          : passed\n\n";
 }
 
+void testTreeSerializationRoundTrip() {
+    cout << "=== Tree Serialization Round-Trip ===\n";
+    vector<SymbolFrequency> items = {
+        {"a", 5},
+        {"b", 2},
+        {"c", 1},
+        {"d", 1},
+        {"r", 2}
+    };
+
+    HuffmanTree original;
+    original.buildWithHeap(items);
+
+    BitWriter writer;
+    original.writeToBits(writer, false);
+    writer.flush();
+
+    const vector<uint8_t>& bytes = writer.getBytes();
+    assert(bytes.size() == 7);
+    uint8_t expectedBytes[] = {0x58, 0x4b, 0x1d, 0x91, 0x62, 0xb9, 0x00};
+    for (size_t i = 0; i < 7; i++) {
+        assert(bytes[i] == expectedBytes[i]);
+    }
+
+    BitReader reader(bytes);
+    HuffmanTree decoded;
+    decoded.readFromBits(reader, false);
+
+    assert(decoded.getLeafCount() == 5);
+    assert(decoded.getCodeByByte('a') == "0");
+    assert(decoded.getCodeByByte('c') == "100");
+    assert(decoded.getCodeByByte('d') == "101");
+    assert(decoded.getCodeByByte('b') == "110");
+    assert(decoded.getCodeByByte('r') == "111");
+
+    // Verify truncated tree throws cleanly without leaking memory.
+    vector<uint8_t> truncated(bytes.begin(), bytes.begin() + 4);
+    BitReader shortReader(truncated);
+    HuffmanTree badTree;
+    bool threwTruncated = false;
+    try {
+        badTree.readFromBits(shortReader, false);
+    } catch (const exception& e) {
+        threwTruncated = true;
+        cout << "Truncated error : " << e.what() << '\n';
+    }
+    assert(threwTruncated);
+    assert(badTree.isEmpty());
+
+    cout << "Serialized bytes: 7 (exact hex match)\n";
+    cout << "Status          : passed\n\n";
+}
+
 int main() {
     testAbracadabraTree();
     testSingleSymbolTree();
     testEntropyAndPrefixFree();
     testErrorAndFormattingCases();
+    testTreeSerializationRoundTrip();
     return 0;
 }

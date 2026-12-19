@@ -47,3 +47,27 @@
 - **Why this one was chosen:** Smart pointers are disallowed by project rules, and raw pointer copying would create shallow aliases that cause double-free errors on destruction. Disabling copying makes ownership unambiguous at compile time.
 - **Cost:** A `HuffmanTree` object cannot be copied by value and must be built in place or passed by reference.
 - **Why it matters to this project:** Guarantees zero memory leaks and zero double-free crashes under AddressSanitizer.
+
+## 7. MSB-First Bit Packing and Byte-Aligning the Tree
+
+- **Decision:** Pack bits most significant bit first inside `BitWriter` and `BitReader`, and pad the serialized Huffman tree to a whole byte before the encoded data begins.
+- **Other options:** Least significant bit first packing, or concatenating data bits immediately after the last tree bit without byte alignment.
+- **Why this one was chosen:** MSB-first order matches left-to-right binary code notation (`01011000` is literally `0x58`), making hex dumps readable by hand. Padding the tree separately keeps tree encoding independent from payload encoding and simplifies byte-level sizing checks.
+- **Cost:** At most 7 padding bits between the tree and the compressed data (less than 1 byte per file).
+- **Why it matters to this project:** The serialized tree for `abracadabra` matches the exact 7-byte hex sequence in the specification (`58 4b 1d 91 62 b9 00`).
+
+## 8. Storing the Huffman Tree vs. Storing Frequencies
+
+- **Decision:** Write the Huffman tree shape and leaf symbols in preorder (`0` for internal, `1` + symbol for leaf) instead of storing the frequency table.
+- **Other options:** Storing the full 256-entry frequency table (2,048 bytes) or storing `(symbol, frequency)` pairs.
+- **Why this one was chosen:** Storing the tree takes `10k - 1` bits (at most 320 bytes for 256 byte symbols), which is far smaller than storing 64-bit frequencies, and lets the decoder rebuild the exact decoding tree directly without running the min-heap again.
+- **Cost:** The decoder depends on the serialized tree bits being well-formed and cannot reconstruct symbol frequencies from the header.
+- **Why it matters to this project:** Keeps header overhead small enough that even tiny texts like `abracadabra` (11 bytes) and short repeated texts compress cleanly.
+
+## 9. Storing the Original Size in the Header
+
+- **Decision:** Store the original uncompressed file size as an 8-byte unsigned little-endian integer in the header.
+- **Other options:** Adding a pseudo-EOF symbol (`256`) to the alphabet, or writing a bit-padding count byte.
+- **Why this one was chosen:** A pseudo-EOF symbol adds a 257th code to byte mode, breaking 8-bit leaf encoding (`1 + 8 = 9` bits) and enlarging all leaf codes. Storing the original size works identically in byte mode, word mode, and stored mode, and lets the decoder stop cleanly before the zero-padding bits in the final byte.
+- **Cost:** 8 bytes in the fixed 13-byte header.
+- **Why it matters to this project:** Ensures exact byte-for-byte restoration for both byte-level and word-level Huffman files without corrupting the last few padding bits.
