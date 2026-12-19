@@ -1,0 +1,13 @@
+build/
+*.o
+*.d
+huff
+test_heap
+test_list
+test_hash
+test_tree
+test_bits
+compare_queues
+*.huf
+*.tmp
+tests/tmp_*
