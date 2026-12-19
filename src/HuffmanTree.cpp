@@ -83,8 +83,9 @@ HuffmanNode* HuffmanTree::mergeNodes(
     vector<MergeRecord>* mergeLog
 ) const {
     uint64_t combinedFrequency = leftChild->frequency + rightChild->frequency;
-    HuffmanNode* parentNode = new HuffmanNode(combinedFrequency, mergedOrder, leftChild, rightChild);
 
+    // We record the merge before allocating the parent node so that if pushing
+    // to mergeLog throws, the caller still cleans up leftChild and rightChild cleanly.
     if (mergeLog != nullptr) {
         MergeRecord record;
         record.leftLabel = leftChild->isLeaf()
@@ -102,7 +103,7 @@ HuffmanNode* HuffmanTree::mergeNodes(
         mergeLog->push_back(record);
     }
 
-    return parentNode;
+    return new HuffmanNode(combinedFrequency, mergedOrder, leftChild, rightChild);
 }
 
 void HuffmanTree::finalizeTree(int totalLeaves) {
@@ -110,6 +111,13 @@ void HuffmanTree::finalizeTree(int totalLeaves) {
     codesByOrder.assign(leafCount, "");
     byteCodes.assign(256, "");
     buildCodeTable(root, "");
+}
+
+void HuffmanTree::generateCodeTable() {
+    if (root == nullptr) {
+        throw runtime_error("Cannot generate code table for an empty HuffmanTree.");
+    }
+    finalizeTree(leafCount);
 }
 
 uint64_t HuffmanTree::buildWithHeap(const vector<SymbolFrequency>& items, vector<MergeRecord>* mergeLog) {
@@ -129,16 +137,34 @@ uint64_t HuffmanTree::buildWithHeap(const vector<SymbolFrequency>& items, vector
         for (size_t i = 0; i < items.size(); i++) {
             HuffmanNode* leaf = new HuffmanNode(items[i].symbol, items[i].frequency, nextOrder);
             nextOrder++;
-            heap.insert(leaf);
+            try {
+                heap.insert(leaf);
+            } catch (...) {
+                delete leaf;
+                throw;
+            }
         }
 
         // Now we merge the two smallest nodes until only one root node remains.
         while (heap.size() > 1) {
             HuffmanNode* leftChild = heap.extractMin();
-            HuffmanNode* rightChild = heap.extractMin();
-            HuffmanNode* parentNode = mergeNodes(leftChild, rightChild, nextOrder, mergeLog);
-            nextOrder++;
-            heap.insert(parentNode);
+            HuffmanNode* rightChild = nullptr;
+            HuffmanNode* parentNode = nullptr;
+            try {
+                rightChild = heap.extractMin();
+                parentNode = mergeNodes(leftChild, rightChild, nextOrder, mergeLog);
+                nextOrder++;
+                heap.insert(parentNode);
+            } catch (...) {
+                if (parentNode != nullptr) {
+                    // parentNode owns both children, so destroying it frees all three once.
+                    destroySubtree(parentNode);
+                } else {
+                    destroySubtree(leftChild);
+                    destroySubtree(rightChild);
+                }
+                throw;
+            }
         }
 
         root = heap.extractMin();
@@ -165,15 +191,32 @@ uint64_t HuffmanTree::buildWithSortedList(const vector<SymbolFrequency>& items) 
         for (size_t i = 0; i < items.size(); i++) {
             HuffmanNode* leaf = new HuffmanNode(items[i].symbol, items[i].frequency, nextOrder);
             nextOrder++;
-            sortedQueue.insert(leaf);
+            try {
+                sortedQueue.insert(leaf);
+            } catch (...) {
+                delete leaf;
+                throw;
+            }
         }
 
         while (sortedQueue.size() > 1) {
             HuffmanNode* leftChild = sortedQueue.extractMin();
-            HuffmanNode* rightChild = sortedQueue.extractMin();
-            HuffmanNode* parentNode = mergeNodes(leftChild, rightChild, nextOrder, nullptr);
-            nextOrder++;
-            sortedQueue.insert(parentNode);
+            HuffmanNode* rightChild = nullptr;
+            HuffmanNode* parentNode = nullptr;
+            try {
+                rightChild = sortedQueue.extractMin();
+                parentNode = mergeNodes(leftChild, rightChild, nextOrder, nullptr);
+                nextOrder++;
+                sortedQueue.insert(parentNode);
+            } catch (...) {
+                if (parentNode != nullptr) {
+                    destroySubtree(parentNode);
+                } else {
+                    destroySubtree(leftChild);
+                    destroySubtree(rightChild);
+                }
+                throw;
+            }
         }
 
         root = sortedQueue.extractMin();
@@ -284,9 +327,9 @@ HuffmanNode* HuffmanTree::readNodeFromBits(
     HashTable& seenWordSymbols,
     int& totalLeaves
 ) {
-    // A valid Huffman tree on any 64-bit input size cannot exceed Fibonacci depth 92;
-    // capping depth at 4096 stops corrupted streams of 0-bits from overflowing the stack.
-    const int MAX_TREE_DEPTH = 4096;
+    // Reaching depth d in a Huffman tree requires at least F(d + 2) total
+    // frequency, and F(94) > 2^64 - 1, so no valid 64-bit input exceeds depth 92.
+    const int MAX_TREE_DEPTH = 92;
     if (depth > MAX_TREE_DEPTH) {
         throw runtime_error("Damaged file: Huffman tree depth exceeds limit (" + to_string(MAX_TREE_DEPTH) + ").");
     }
@@ -325,14 +368,14 @@ HuffmanNode* HuffmanTree::readNodeFromBits(
     HuffmanNode* rightChild = nullptr;
     try {
         rightChild = readNodeFromBits(reader, wordMode, depth + 1, nextInternalOrder, seenBytes, seenWordSymbols, totalLeaves);
+        int internalOrder = nextInternalOrder;
+        nextInternalOrder++;
+        return new HuffmanNode(0, internalOrder, leftChild, rightChild);
     } catch (...) {
         destroySubtree(leftChild);
+        destroySubtree(rightChild);
         throw;
     }
-
-    int internalOrder = nextInternalOrder;
-    nextInternalOrder++;
-    return new HuffmanNode(0, internalOrder, leftChild, rightChild);
 }
 
 void HuffmanTree::readFromBits(BitReader& reader, bool wordMode) {
@@ -344,7 +387,9 @@ void HuffmanTree::readFromBits(BitReader& reader, bool wordMode) {
     int nextInternalOrder = 0;
 
     root = readNodeFromBits(reader, wordMode, 0, nextInternalOrder, seenBytes, seenWordSymbols, totalLeaves);
-    finalizeTree(totalLeaves);
+    // The decoder walks the tree directly and never needs the code table, so we
+    // leave codesByOrder and byteCodes empty here to avoid wasted memory.
+    leafCount = totalLeaves;
 }
 
 string HuffmanTree::formatSymbol(const string& symbol) {

@@ -176,6 +176,7 @@ void testTreeSerializationRoundTrip() {
     BitReader reader(bytes);
     HuffmanTree decoded;
     decoded.readFromBits(reader, false);
+    decoded.generateCodeTable();
 
     assert(decoded.getLeafCount() == 5);
     assert(decoded.getCodeByByte('a') == "0");
@@ -183,6 +184,27 @@ void testTreeSerializationRoundTrip() {
     assert(decoded.getCodeByByte('d') == "101");
     assert(decoded.getCodeByByte('b') == "110");
     assert(decoded.getCodeByByte('r') == "111");
+
+    // Verify a tree deeper than 92 throws cleanly without leaking memory.
+    BitWriter deepWriter;
+    for (int i = 0; i < 93; i++) {
+        deepWriter.writeBit(0);
+    }
+    deepWriter.writeBit(1);
+    deepWriter.writeByte('a');
+    deepWriter.flush();
+
+    BitReader deepReader(deepWriter.getBytes());
+    HuffmanTree deepTree;
+    bool threwDeep = false;
+    try {
+        deepTree.readFromBits(deepReader, false);
+    } catch (const exception& e) {
+        threwDeep = true;
+        cout << "Deep tree error : " << e.what() << '\n';
+    }
+    assert(threwDeep);
+    assert(deepTree.isEmpty());
 
     // Verify truncated tree throws cleanly without leaking memory.
     vector<uint8_t> truncated(bytes.begin(), bytes.begin() + 4);

@@ -68,6 +68,7 @@ public:
     uint64_t buildWithSortedList(const std::vector<SymbolFrequency>& items);
     void writeToBits(BitWriter& writer, bool wordMode) const;
     void readFromBits(BitReader& reader, bool wordMode);
+    void generateCodeTable();
 
     const HuffmanNode* getRoot() const;
     int getLeafCount() const;
