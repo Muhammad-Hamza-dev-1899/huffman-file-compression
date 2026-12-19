@@ -34,6 +34,14 @@ private:
     std::vector<std::string> byteCodes;
 
     void destroySubtree(HuffmanNode* node);
+    void validateItems(const std::vector<SymbolFrequency>& items) const;
+    HuffmanNode* mergeNodes(
+        HuffmanNode* leftChild,
+        HuffmanNode* rightChild,
+        int mergedOrder,
+        std::vector<MergeRecord>* mergeLog
+    ) const;
+    void finalizeTree(int totalLeaves);
     void buildCodeTable(const HuffmanNode* node, const std::string& currentCode);
     void printSubtreeSideways(const HuffmanNode* node, std::ostream& out, int depth, const std::string& branchTag) const;
     void writeNodeToBits(const HuffmanNode* node, BitWriter& writer, bool wordMode) const;
@@ -48,6 +56,7 @@ public:
 
     void clear();
     uint64_t buildWithHeap(const std::vector<SymbolFrequency>& items, std::vector<MergeRecord>* mergeLog = nullptr);
+    uint64_t buildWithSortedList(const std::vector<SymbolFrequency>& items);
     void writeToBits(BitWriter& writer, bool wordMode) const;
     void readFromBits(BitReader& reader, bool wordMode);
 

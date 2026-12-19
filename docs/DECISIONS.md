@@ -87,3 +87,11 @@
 - **Why this one was chosen:** A corrupted or malicious header could claim `2^64 - 1` bytes and crash the program with `std::bad_alloc` or an out-of-memory kill. Streaming directly to disk would leave a truncated or garbage output file whenever the input fails halfway through.
 - **Cost:** Output buffer grows dynamically during decoding and holds the decoded file in memory before writing.
 - **Why it matters to this project:** Damaged or truncated inputs fail cleanly with an error message and never leave behind a half-written output file.
+
+## 12. Min-Heap vs. Sorted Linked List for Huffman Construction
+
+- **Decision:** Use `MinHeap` as the default priority queue in production compression and keep `SortedList` strictly for verification and benchmarking.
+- **Other options:** Using `SortedList` everywhere because byte mode only has at most `k = 256` distinct symbols.
+- **Why this one was chosen:** `SortedList` takes `O(k)` per insertion (`O(k^2)` overall), while `MinHeap` takes `O(log k)` per insertion and extraction (`O(k log k)` overall). Even though `k <= 256` in byte mode hides the difference, word mode raises `k` into the thousands where `O(k^2)` becomes orders of magnitude slower.
+- **Cost:** Maintaining `MinHeap` (`siftUp` and `siftDown`) is slightly more code than inserting into a sorted list, and for very small `k` (such as `k = 16`), a sorted list can perform fewer comparisons because `extractMin` makes zero comparisons and `insert` stops early.
+- **Why it matters to this project:** Directly demonstrates why `O(k log k)` scaling beats `O(k^2)` as alphabet size `k` grows in word-level compression.

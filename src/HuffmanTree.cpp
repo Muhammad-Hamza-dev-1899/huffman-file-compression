@@ -2,6 +2,7 @@
 #include "BitReader.h"
 #include "BitWriter.h"
 #include "MinHeap.h"
+#include "SortedList.h"
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>
@@ -59,7 +60,7 @@ void HuffmanTree::buildCodeTable(const HuffmanNode* node, const string& currentC
     buildCodeTable(node->right, currentCode + "1");
 }
 
-uint64_t HuffmanTree::buildWithHeap(const vector<SymbolFrequency>& items, vector<MergeRecord>* mergeLog) {
+void HuffmanTree::validateItems(const vector<SymbolFrequency>& items) const {
     if (items.empty()) {
         throw invalid_argument("Cannot build HuffmanTree from an empty symbol list.");
     }
@@ -72,6 +73,46 @@ uint64_t HuffmanTree::buildWithHeap(const vector<SymbolFrequency>& items, vector
             throw invalid_argument("Symbol frequency must be greater than 0 at index " + to_string(i) + ".");
         }
     }
+}
+
+HuffmanNode* HuffmanTree::mergeNodes(
+    HuffmanNode* leftChild,
+    HuffmanNode* rightChild,
+    int mergedOrder,
+    vector<MergeRecord>* mergeLog
+) const {
+    uint64_t combinedFrequency = leftChild->frequency + rightChild->frequency;
+    HuffmanNode* parentNode = new HuffmanNode(combinedFrequency, mergedOrder, leftChild, rightChild);
+
+    if (mergeLog != nullptr) {
+        MergeRecord record;
+        record.leftLabel = leftChild->isLeaf()
+            ? formatSymbol(leftChild->symbol)
+            : ("#" + to_string(leftChild->order));
+        record.leftFrequency = leftChild->frequency;
+        record.leftOrder = leftChild->order;
+        record.rightLabel = rightChild->isLeaf()
+            ? formatSymbol(rightChild->symbol)
+            : ("#" + to_string(rightChild->order));
+        record.rightFrequency = rightChild->frequency;
+        record.rightOrder = rightChild->order;
+        record.mergedFrequency = combinedFrequency;
+        record.mergedOrder = mergedOrder;
+        mergeLog->push_back(record);
+    }
+
+    return parentNode;
+}
+
+void HuffmanTree::finalizeTree(int totalLeaves) {
+    leafCount = totalLeaves;
+    codesByOrder.assign(leafCount, "");
+    byteCodes.assign(256, "");
+    buildCodeTable(root, "");
+}
+
+uint64_t HuffmanTree::buildWithHeap(const vector<SymbolFrequency>& items, vector<MergeRecord>* mergeLog) {
+    validateItems(items);
 
     clear();
     if (mergeLog != nullptr) {
@@ -94,29 +135,8 @@ uint64_t HuffmanTree::buildWithHeap(const vector<SymbolFrequency>& items, vector
         while (heap.size() > 1) {
             HuffmanNode* leftChild = heap.extractMin();
             HuffmanNode* rightChild = heap.extractMin();
-            uint64_t combinedFrequency = leftChild->frequency + rightChild->frequency;
-            int mergedOrder = nextOrder;
+            HuffmanNode* parentNode = mergeNodes(leftChild, rightChild, nextOrder, mergeLog);
             nextOrder++;
-
-            HuffmanNode* parentNode = new HuffmanNode(combinedFrequency, mergedOrder, leftChild, rightChild);
-
-            if (mergeLog != nullptr) {
-                MergeRecord record;
-                record.leftLabel = leftChild->isLeaf()
-                    ? formatSymbol(leftChild->symbol)
-                    : ("#" + to_string(leftChild->order));
-                record.leftFrequency = leftChild->frequency;
-                record.leftOrder = leftChild->order;
-                record.rightLabel = rightChild->isLeaf()
-                    ? formatSymbol(rightChild->symbol)
-                    : ("#" + to_string(rightChild->order));
-                record.rightFrequency = rightChild->frequency;
-                record.rightOrder = rightChild->order;
-                record.mergedFrequency = combinedFrequency;
-                record.mergedOrder = mergedOrder;
-                mergeLog->push_back(record);
-            }
-
             heap.insert(parentNode);
         }
 
@@ -129,12 +149,43 @@ uint64_t HuffmanTree::buildWithHeap(const vector<SymbolFrequency>& items, vector
         throw;
     }
 
-    leafCount = static_cast<int>(items.size());
-    codesByOrder.assign(leafCount, "");
-    byteCodes.assign(256, "");
-    buildCodeTable(root, "");
-
+    finalizeTree(static_cast<int>(items.size()));
     return heap.getComparisons();
+}
+
+uint64_t HuffmanTree::buildWithSortedList(const vector<SymbolFrequency>& items) {
+    validateItems(items);
+    clear();
+
+    SortedList sortedQueue;
+    int nextOrder = 0;
+
+    try {
+        for (size_t i = 0; i < items.size(); i++) {
+            HuffmanNode* leaf = new HuffmanNode(items[i].symbol, items[i].frequency, nextOrder);
+            nextOrder++;
+            sortedQueue.insert(leaf);
+        }
+
+        while (sortedQueue.size() > 1) {
+            HuffmanNode* leftChild = sortedQueue.extractMin();
+            HuffmanNode* rightChild = sortedQueue.extractMin();
+            HuffmanNode* parentNode = mergeNodes(leftChild, rightChild, nextOrder, nullptr);
+            nextOrder++;
+            sortedQueue.insert(parentNode);
+        }
+
+        root = sortedQueue.extractMin();
+    } catch (...) {
+        while (!sortedQueue.isEmpty()) {
+            destroySubtree(sortedQueue.extractMin());
+        }
+        clear();
+        throw;
+    }
+
+    finalizeTree(static_cast<int>(items.size()));
+    return sortedQueue.getComparisons();
 }
 
 const HuffmanNode* HuffmanTree::getRoot() const {
