@@ -1,0 +1,156 @@
+#include <cassert>
+#include <cmath>
+#include <cstdint>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+#include "HuffmanTree.h"
+
+using namespace std;
+
+bool isPrefix(const string& candidate, const string& fullCode) {
+    if (candidate.size() > fullCode.size()) {
+        return false;
+    }
+    return fullCode.compare(0, candidate.size(), candidate) == 0;
+}
+
+void assertPrefixFree(const vector<string>& codes) {
+    for (size_t i = 0; i < codes.size(); i++) {
+        assert(!codes[i].empty());
+        for (size_t j = 0; j < codes.size(); j++) {
+            if (i != j) {
+                assert(!isPrefix(codes[i], codes[j]));
+            }
+        }
+    }
+}
+
+void testAbracadabraTree() {
+    cout << "=== Abracadabra Tree and Codes ===\n";
+    vector<SymbolFrequency> items = {
+        {"a", 5},
+        {"b", 2},
+        {"c", 1},
+        {"d", 1},
+        {"r", 2}
+    };
+
+    HuffmanTree tree;
+    vector<MergeRecord> merges;
+    tree.buildWithHeap(items, &merges);
+
+    assert(tree.getLeafCount() == 5);
+    assert(merges.size() == 4);
+    assert(tree.getRoot() != nullptr);
+    assert(tree.getRoot()->frequency == 11);
+
+    assert(tree.getCodeByByte('a') == "0");
+    assert(tree.getCodeByByte('c') == "100");
+    assert(tree.getCodeByByte('d') == "101");
+    assert(tree.getCodeByByte('b') == "110");
+    assert(tree.getCodeByByte('r') == "111");
+
+    vector<string> codes;
+    for (int i = 0; i < tree.getLeafCount(); i++) {
+        codes.push_back(tree.getCodeByOrder(i));
+    }
+    assertPrefixFree(codes);
+
+    cout << "Codes matched   : a=0, c=100, d=101, b=110, r=111\n";
+    cout << "Status          : passed\n\n";
+}
+
+void testSingleSymbolTree() {
+    cout << "=== Single Symbol Tree ===\n";
+    vector<SymbolFrequency> items = {{"a", 1000}};
+    HuffmanTree tree;
+    tree.buildWithHeap(items);
+
+    assert(tree.getRoot() != nullptr);
+    assert(tree.getRoot()->isLeaf());
+    assert(tree.getCodeByByte('a') == "0");
+    assert(tree.getCodeByOrder(0) == "0");
+
+    cout << "Single code     : " << tree.getCodeByByte('a') << '\n';
+    cout << "Status          : passed\n\n";
+}
+
+void testEntropyAndPrefixFree() {
+    cout << "=== Entropy Bound and Prefix-Free Property ===\n";
+    vector<SymbolFrequency> items;
+    uint64_t total = 0;
+
+    // We build a skewed 256-symbol distribution so code lengths span many depths.
+    for (int byteValue = 0; byteValue < 256; byteValue++) {
+        uint64_t freq = static_cast<uint64_t>((byteValue % 17) + 1) * static_cast<uint64_t>((byteValue / 16) + 1);
+        SymbolFrequency entry;
+        entry.symbol.assign(1, static_cast<char>(byteValue));
+        entry.frequency = freq;
+        items.push_back(entry);
+        total += freq;
+    }
+
+    HuffmanTree tree;
+    tree.buildWithHeap(items);
+
+    vector<string> codes;
+    double entropy = 0.0;
+    double averageLength = 0.0;
+
+    for (size_t i = 0; i < items.size(); i++) {
+        const string& code = tree.getCodeByOrder(static_cast<int>(i));
+        codes.push_back(code);
+        double probability = static_cast<double>(items[i].frequency) / static_cast<double>(total);
+        entropy -= probability * log2(probability);
+        averageLength += probability * static_cast<double>(code.size());
+    }
+
+    assertPrefixFree(codes);
+    assert(averageLength >= entropy - 1e-9);
+    assert(averageLength < entropy + 1.0);
+
+    cout << "Entropy (bits)  : " << entropy << '\n';
+    cout << "Avg code length : " << averageLength << '\n';
+    cout << "Status          : passed\n\n";
+}
+
+void testErrorAndFormattingCases() {
+    cout << "=== Tree Errors and Unprintable Byte Formatting ===\n";
+    HuffmanTree tree;
+
+    bool threwEmpty = false;
+    try {
+        tree.buildWithHeap({});
+    } catch (const exception& e) {
+        threwEmpty = true;
+        cout << "Empty error     : " << e.what() << '\n';
+    }
+    assert(threwEmpty);
+
+    bool threwZeroFreq = false;
+    try {
+        tree.buildWithHeap({{"x", 0}});
+    } catch (const exception& e) {
+        threwZeroFreq = true;
+        cout << "Zero freq error : " << e.what() << '\n';
+    }
+    assert(threwZeroFreq);
+
+    assert(HuffmanTree::formatSymbol(string(1, '\0')) == "0x00");
+    assert(HuffmanTree::formatSymbol(string(1, '\n')) == "0x0a");
+    assert(HuffmanTree::formatSymbol(string(1, static_cast<char>(0xff))) == "0xff");
+    assert(HuffmanTree::formatSymbol(" ") == "' '");
+    assert(HuffmanTree::formatSymbol("a") == "'a'");
+
+    cout << "Status          : passed\n\n";
+}
+
+int main() {
+    testAbracadabraTree();
+    testSingleSymbolTree();
+    testEntropyAndPrefixFree();
+    testErrorAndFormattingCases();
+    return 0;
+}
