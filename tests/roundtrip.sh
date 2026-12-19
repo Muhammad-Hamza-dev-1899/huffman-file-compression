@@ -55,6 +55,19 @@ echo "=== Byte and Word Mode Expected Sizes and Round-Trips ==="
 check_roundtrip "empty" "$TMP_DIR/empty.bin" 17 17
 grep -q "Ratio *: n/a" "$TMP_DIR/empty_byte.log"
 grep -q "Ratio *: n/a" "$TMP_DIR/empty_word.log"
+empty_crc_hex=$(od -An -tx1 -j 13 -N 4 -v "$TMP_DIR/empty_byte.huf" | tr -s ' \n' ' ' | sed 's/^ //;s/ $//')
+if [ "$empty_crc_hex" != "00 00 00 00" ]; then
+    echo "FAIL: empty CRC header mismatch: got $empty_crc_hex" >&2
+    exit 1
+fi
+
+printf '123456789' > "$TMP_DIR/digits.bin"
+"$HUFF" compress "$TMP_DIR/digits.bin" "$TMP_DIR/digits.huf" > /dev/null
+digits_crc_hex=$(od -An -tx1 -j 13 -N 4 -v "$TMP_DIR/digits.huf" | tr -s ' \n' ' ' | sed 's/^ //;s/ $//')
+if [ "$digits_crc_hex" != "26 39 f4 cb" ]; then
+    echo "FAIL: 123456789 CRC header mismatch: expected 26 39 f4 cb, got $digits_crc_hex" >&2
+    exit 1
+fi
 
 printf 'a' > "$TMP_DIR/one_a.bin"
 check_roundtrip "one_a" "$TMP_DIR/one_a.bin" 18 18
@@ -116,9 +129,21 @@ expect_fail() {
     fi
 }
 
+expect_fail_msg() {
+    local desc="$1"
+    local expected_msg="$2"
+    shift 2
+    expect_fail "$desc" "$@"
+    if ! grep -Fq "$expected_msg" "$TMP_DIR/err.log"; then
+        echo "FAIL: expected error containing '$expected_msg' for $desc" >&2
+        cat "$TMP_DIR/err.log" >&2 || true
+        exit 1
+    fi
+}
+
 # Wrong signature
 printf 'BAD!\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00' > "$TMP_DIR/bad_sig.huf"
-expect_fail "wrong signature" "$HUFF" decompress "$TMP_DIR/bad_sig.huf" "$TMP_DIR/should_not_exist.out"
+expect_fail_msg "wrong signature" "Invalid file signature" "$HUFF" decompress "$TMP_DIR/bad_sig.huf" "$TMP_DIR/should_not_exist.out"
 if [ -e "$TMP_DIR/should_not_exist.out" ]; then
     echo "FAIL: output file created on failed decompress" >&2
     exit 1
@@ -126,7 +151,7 @@ fi
 
 # Unknown mode
 printf 'HUFC\x09\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00' > "$TMP_DIR/bad_mode.huf"
-expect_fail "unknown mode" "$HUFF" decompress "$TMP_DIR/bad_mode.huf" "$TMP_DIR/should_not_exist2.out"
+expect_fail_msg "unknown mode" "Unknown compression mode" "$HUFF" decompress "$TMP_DIR/bad_mode.huf" "$TMP_DIR/should_not_exist2.out"
 if [ -e "$TMP_DIR/should_not_exist2.out" ]; then
     echo "FAIL: output file created on unknown mode" >&2
     exit 1
@@ -138,11 +163,11 @@ expect_fail "huge claimed size" "$HUFF" decompress "$TMP_DIR/huge_size.huf" "$TM
 
 # Mode 0 with mismatched payload length
 printf 'HUFC\x00\x05\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00abc' > "$TMP_DIR/bad_mode0.huf"
-expect_fail "mode 0 length mismatch" "$HUFF" decompress "$TMP_DIR/bad_mode0.huf" "$TMP_DIR/should_not_exist4.out"
+expect_fail_msg "mode 0 length mismatch" "Damaged stored file" "$HUFF" decompress "$TMP_DIR/bad_mode0.huf" "$TMP_DIR/should_not_exist4.out"
 
 # Zero-length symbol in word mode: tree starts with leaf bit 1 followed by length 0x00 -> 0x80 0x00
 printf 'HUFC\x02\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80\x00' > "$TMP_DIR/zero_word.huf"
-expect_fail "zero-length symbol in word tree" "$HUFF" decompress "$TMP_DIR/zero_word.huf" "$TMP_DIR/should_not_exist5.out"
+expect_fail_msg "zero-length symbol in word tree" "zero-length symbol" "$HUFF" decompress "$TMP_DIR/zero_word.huf" "$TMP_DIR/should_not_exist5.out"
 
 # Word symbol longer than claimed original size (claims 2 bytes, single-symbol leaf is "abcd")
 python3 -c '
@@ -157,7 +182,63 @@ tree = bytes(int(bits[i:i+8], 2) for i in range(0, len(bits), 8))
 data = b"\x00"
 sys.stdout.buffer.write(hdr + tree + data)
 ' > "$TMP_DIR/overshoot.huf"
-expect_fail "decoded output exceeds original size" "$HUFF" decompress "$TMP_DIR/overshoot.huf" "$TMP_DIR/should_not_exist6.out"
+expect_fail_msg "decoded output exceeds original size" "exceeds stated original size" "$HUFF" decompress "$TMP_DIR/overshoot.huf" "$TMP_DIR/should_not_exist6.out"
+
+# Every single-bit flip across all 27 bytes of abracadabra compressed file (216 flips)
+abra_len=$(wc -c < "$TMP_DIR/abra_byte.huf")
+byte_pos=0
+while [ "$byte_pos" -lt "$abra_len" ]; do
+    bit_pos=0
+    while [ "$bit_pos" -lt 8 ]; do
+        python3 -c "
+import sys
+data = bytearray(open('$TMP_DIR/abra_byte.huf', 'rb').read())
+data[$byte_pos] ^= (1 << $bit_pos)
+open('$TMP_DIR/bitflip.huf', 'wb').write(data)
+"
+        rm -f "$TMP_DIR/bitflip.out"
+        expect_fail "bit flip at byte $byte_pos bit $bit_pos" "$HUFF" decompress "$TMP_DIR/bitflip.huf" "$TMP_DIR/bitflip.out"
+        if [ -e "$TMP_DIR/bitflip.out" ]; then
+            echo "FAIL: output created on bit flip byte=$byte_pos bit=$bit_pos" >&2
+            exit 1
+        fi
+        bit_pos=$((bit_pos + 1))
+    done
+    byte_pos=$((byte_pos + 1))
+done
+
+# Extra bytes appended after compressed data (CRC still matches "abracadabra")
+cp "$TMP_DIR/abra_byte.huf" "$TMP_DIR/extra_bytes.huf"
+printf '\x00\x01' >> "$TMP_DIR/extra_bytes.huf"
+expect_fail_msg "extra trailing bytes" "extra trailing bytes" "$HUFF" decompress "$TMP_DIR/extra_bytes.huf" "$TMP_DIR/should_not_exist7.out"
+
+# Non-zero padding bit after the Huffman tree (byte 23 in abra_byte.huf is 0x00, CRC unchanged)
+python3 -c "
+data = bytearray(open('$TMP_DIR/abra_byte.huf', 'rb').read())
+data[23] |= 0x01
+open('$TMP_DIR/bad_tree_pad.huf', 'wb').write(data)
+"
+expect_fail_msg "non-zero tree padding bit" "non-zero padding bit after Huffman tree" "$HUFF" decompress "$TMP_DIR/bad_tree_pad.huf" "$TMP_DIR/should_not_exist8.out"
+
+# Non-zero padding bit after the compressed data (byte 26 in abra_byte.huf has 1 padding bit at bit 0, CRC unchanged)
+python3 -c "
+data = bytearray(open('$TMP_DIR/abra_byte.huf', 'rb').read())
+data[26] |= 0x01
+open('$TMP_DIR/bad_data_pad.huf', 'wb').write(data)
+"
+expect_fail_msg "non-zero data padding bit" "non-zero padding bit after compressed data" "$HUFF" decompress "$TMP_DIR/bad_data_pad.huf" "$TMP_DIR/should_not_exist9.out"
+
+# Tree deeper than 92 (valid 17-byte header with CRC of "a", followed by 93 zero bits + leaf 'a')
+python3 -c '
+import struct, sys, zlib
+hdr = b"HUFC\x01\x01\x00\x00\x00\x00\x00\x00\x00" + struct.pack("<I", zlib.crc32(b"a") & 0xFFFFFFFF)
+bits = ("0" * 93) + "1" + format(ord("a"), "08b")
+while len(bits) % 8 != 0:
+    bits += "0"
+tree = bytes(int(bits[i:i+8], 2) for i in range(0, len(bits), 8))
+sys.stdout.buffer.write(hdr + tree + b"\x00")
+' > "$TMP_DIR/deep_tree.huf"
+expect_fail_msg "tree deeper than 92" "depth exceeds limit (92)" "$HUFF" decompress "$TMP_DIR/deep_tree.huf" "$TMP_DIR/should_not_exist10.out"
 
 # Cut at every length from 0 to full size minus 1 across modes 0, 1, and 2
 for target in "$TMP_DIR/empty_byte.huf" "$TMP_DIR/abra_byte.huf" "$TMP_DIR/a1000_byte.huf" "$TMP_DIR/all256_byte.huf" "$TMP_DIR/thecat_word.huf"; do
