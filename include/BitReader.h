@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 class BitReader {
@@ -16,7 +17,7 @@ public:
 
     int readBit();
     uint8_t readByte();
-    void alignToByte();
+    void alignToByte(const std::string& section = "bit stream");
     bool hasMoreBits() const;
     std::size_t getBytePosition() const;
 };

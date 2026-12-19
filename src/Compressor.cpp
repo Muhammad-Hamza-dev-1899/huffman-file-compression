@@ -325,7 +325,7 @@ void Compressor::decompressFile(const string& inputPath, const string& outputPat
 
         HuffmanTree tree;
         tree.readFromBits(reader, mode == MODE_WORD);
-        reader.alignToByte();
+        reader.alignToByte("Huffman tree");
 
         const HuffmanNode* root = tree.getRoot();
         if (root == nullptr) {
@@ -359,6 +359,14 @@ void Compressor::decompressFile(const string& inputPath, const string& outputPat
                     outputBytes.push_back(static_cast<uint8_t>(currentNode->symbol[i]));
                 }
             }
+        }
+
+        reader.alignToByte("compressed data");
+        if (reader.hasMoreBits()) {
+            throw runtime_error(
+                "Damaged file: extra trailing bytes after compressed data (" +
+                to_string(payload.size() - reader.getBytePosition()) + " byte(s) remaining)."
+            );
         }
     }
 

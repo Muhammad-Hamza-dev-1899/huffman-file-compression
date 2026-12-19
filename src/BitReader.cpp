@@ -33,12 +33,21 @@ uint8_t BitReader::readByte() {
     return value;
 }
 
-void BitReader::alignToByte() {
-    // If we are in the middle of a byte, we skip the remaining zero-padding
-    // bits so the next read starts on a fresh byte boundary.
-    if (bitIndex > 0) {
-        bitIndex = 0;
-        byteIndex++;
+void BitReader::alignToByte(const string& section) {
+    if (bitIndex == 0) {
+        return;
+    }
+
+    // All unused padding bits up to the next byte boundary must be 0.
+    while (bitIndex > 0) {
+        size_t offset = byteIndex;
+        int paddingBit = readBit();
+        if (paddingBit != 0) {
+            throw runtime_error(
+                "Damaged file: non-zero padding bit after " + section +
+                " at byte offset " + to_string(offset) + "."
+            );
+        }
     }
 }
 

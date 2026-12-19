@@ -118,6 +118,17 @@ void testReadPastEndAndInvalidBitThrows() {
     }
     assert(threwTruncatedByte);
 
+    BitReader badPadReader({0x81});
+    assert(badPadReader.readBit() == 1);
+    bool threwBadPadding = false;
+    try {
+        badPadReader.alignToByte("test section");
+    } catch (const exception& e) {
+        threwBadPadding = true;
+        cout << "Bad pad error   : " << e.what() << '\n';
+    }
+    assert(threwBadPadding);
+
     cout << "Status          : passed\n\n";
 }
 
