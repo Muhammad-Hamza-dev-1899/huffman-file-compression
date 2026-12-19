@@ -31,7 +31,7 @@ $(BUILD_DIR)/BitReader.o: src/BitReader.cpp include/BitReader.h | $(BUILD_DIR)
 $(BUILD_DIR)/HuffmanTree.o: src/HuffmanTree.cpp include/HuffmanTree.h include/MinHeap.h include/HuffmanNode.h include/BitWriter.h include/BitReader.h | $(BUILD_DIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/Compressor.o: src/Compressor.cpp include/Compressor.h include/HuffmanTree.h include/HuffmanNode.h | $(BUILD_DIR)
+$(BUILD_DIR)/Compressor.o: src/Compressor.cpp include/Compressor.h include/HuffmanTree.h include/HuffmanNode.h include/BitWriter.h include/BitReader.h | $(BUILD_DIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/main.o: src/main.cpp include/Compressor.h | $(BUILD_DIR)
@@ -49,10 +49,11 @@ test_tree: tests/test_tree.cpp $(CORE_OBJS)
 test_bits: tests/test_bits.cpp $(BUILD_DIR)/BitWriter.o $(BUILD_DIR)/BitReader.o
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< $(BUILD_DIR)/BitWriter.o $(BUILD_DIR)/BitReader.o -o $@
 
-test: $(TEST_BINS)
+test: huff $(TEST_BINS)
 	./test_heap
 	./test_tree
 	./test_bits
+	bash tests/roundtrip.sh
 
 bench:
 	@echo "Benchmark not built yet."
