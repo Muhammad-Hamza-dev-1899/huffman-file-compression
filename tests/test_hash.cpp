@@ -86,6 +86,8 @@ void testForcedSingleBucketCollisions() {
         }
     }
     assert(table.getBucketCount() == 256);
+    assert(table.getBucketsInUse() == 1);
+    assert(table.getLongestChain() == 40);
 
     // Verify counts while all 40 keys share bucket 0, then trigger a rehash to 512
     // and verify every colliding key survives intact.

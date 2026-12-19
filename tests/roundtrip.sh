@@ -275,4 +275,57 @@ expect_fail "same canonical file" "$HUFF" compress "$TMP_DIR/abra.bin" "$TMP_DIR
 expect_fail "directory input" "$HUFF" show "$TMP_DIR"
 grep -q "Ratio *: 245.45%" "$TMP_DIR/abra_byte.log"
 
+echo "=== Show --steps and Show --words Checks ==="
+"$HUFF" show "$TMP_DIR/abra.bin" > "$TMP_DIR/show_plain.log"
+if grep -q "=== Heap Steps ===" "$TMP_DIR/show_plain.log"; then
+    echo "FAIL: plain show should not print heap steps" >&2
+    exit 1
+fi
+
+"$HUFF" show --steps "$TMP_DIR/abra.bin" > "$TMP_DIR/show_steps.log"
+grep -q "=== Heap Steps ===" "$TMP_DIR/show_steps.log"
+grep -q "insert 'a' *\['a':5\]" "$TMP_DIR/show_steps.log"
+grep -q "insert 'd' *\['c':1, 'd':1, 'b':2, 'a':5\]" "$TMP_DIR/show_steps.log"
+grep -q "extract 'c' *\['d':1, 'r':2, 'b':2, 'a':5\]" "$TMP_DIR/show_steps.log"
+grep -q "extract #8 *\[\]" "$TMP_DIR/show_steps.log"
+
+"$HUFF" show --steps "$TMP_DIR/all256.bin" > "$TMP_DIR/show_steps_256.log"
+grep -q "Skipped (input has 256 distinct symbols" "$TMP_DIR/show_steps_256.log"
+
+"$HUFF" show --words "$TMP_DIR/thecat.bin" > "$TMP_DIR/show_words_cat.log"
+grep -q "Distinct words   : 3" "$TMP_DIR/show_words_cat.log"
+grep -q "Buckets          : 16" "$TMP_DIR/show_words_cat.log"
+grep -q "Load factor      : 0.1875" "$TMP_DIR/show_words_cat.log"
+grep -q "Buckets in use   : 3" "$TMP_DIR/show_words_cat.log"
+grep -q "Longest chain    : 1" "$TMP_DIR/show_words_cat.log"
+grep -q '2\. "the"' "$TMP_DIR/show_words_cat.log"
+grep -q '3\. "cat"' "$TMP_DIR/show_words_cat.log"
+
+# Verify tie-breaking by first appearance when more than 10 distinct words tie
+printf 'alpha alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu' > "$TMP_DIR/ties.txt"
+"$HUFF" show --words "$TMP_DIR/ties.txt" > "$TMP_DIR/show_words_ties.log"
+grep -q "1\. ' '" "$TMP_DIR/show_words_ties.log"
+grep -q '2\. "alpha"' "$TMP_DIR/show_words_ties.log"
+grep -q '10\. "iota"' "$TMP_DIR/show_words_ties.log"
+if grep -q '"lambda"' "$TMP_DIR/show_words_ties.log"; then
+    echo "FAIL: tie-breaking evicted earlier word instead of later word" >&2
+    exit 1
+fi
+
+if [ -f /usr/share/common-licenses/GPL-3 ]; then
+    "$HUFF" show --words /usr/share/common-licenses/GPL-3 > "$TMP_DIR/show_words_gpl.log"
+    grep -q "Distinct words   : 1203" "$TMP_DIR/show_words_gpl.log"
+    grep -q "Buckets          : 2048" "$TMP_DIR/show_words_gpl.log"
+    grep -q "Load factor      : 0.5874" "$TMP_DIR/show_words_gpl.log"
+    grep -q "Buckets in use   : 919" "$TMP_DIR/show_words_gpl.log"
+    grep -q "Longest chain    : 5" "$TMP_DIR/show_words_gpl.log"
+    grep -q '^10\. ' "$TMP_DIR/show_words_gpl.log"
+fi
+
+expect_fail_msg "steps and words together" "Cannot combine --steps and --words" "$HUFF" show --steps --words "$TMP_DIR/abra.bin"
+expect_fail_msg "words and steps together" "Cannot combine --steps and --words" "$HUFF" show --words --steps "$TMP_DIR/abra.bin"
+expect_fail "show steps missing input" "$HUFF" show --steps
+expect_fail "show words missing input" "$HUFF" show --words
+expect_fail "show unknown flag" "$HUFF" show --unknown "$TMP_DIR/abra.bin"
+
 echo "Status          : all roundtrip and error tests passed"

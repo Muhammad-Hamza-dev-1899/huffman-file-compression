@@ -249,11 +249,45 @@ void testTreeSerializationRoundTrip() {
     cout << "Status          : passed\n\n";
 }
 
+void testHeapStepsLog() {
+    cout << "=== Heap Steps Array Trace ===\n";
+    vector<SymbolFrequency> items = {
+        {"a", 5},
+        {"b", 2},
+        {"c", 1},
+        {"d", 1},
+        {"r", 2}
+    };
+
+    HuffmanTree tree;
+    vector<MergeRecord> merges;
+    vector<HeapStep> steps;
+    tree.buildWithHeap(items, &merges, &steps);
+
+    assert(steps.size() == 18);
+    assert(steps[0].action == "insert 'a'");
+    assert(steps[0].arrayItems == vector<string>{"'a':5"});
+    assert(steps[4].action == "insert 'r'");
+    assert(steps[4].arrayItems == (vector<string>{"'c':1", "'d':1", "'b':2", "'a':5", "'r':2"}));
+    assert(steps[5].action == "extract 'c'");
+    assert(steps[5].arrayItems == (vector<string>{"'d':1", "'r':2", "'b':2", "'a':5"}));
+    assert(steps[7].action == "insert #5");
+    assert(steps[7].arrayItems == (vector<string>{"'b':2", "'r':2", "'a':5", "#5:2"}));
+    assert(steps[16].action == "insert #8");
+    assert(steps[16].arrayItems == vector<string>{"#8:11"});
+    assert(steps[17].action == "extract #8");
+    assert(steps[17].arrayItems.empty());
+
+    cout << "Steps recorded  : " << steps.size() << '\n';
+    cout << "Status          : passed\n\n";
+}
+
 int main() {
     testAbracadabraTree();
     testSingleSymbolTree();
     testEntropyAndPrefixFree();
     testErrorAndFormattingCases();
     testTreeSerializationRoundTrip();
+    testHeapStepsLog();
     return 0;
 }
