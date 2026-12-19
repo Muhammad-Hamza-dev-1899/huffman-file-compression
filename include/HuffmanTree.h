@@ -10,6 +10,7 @@
 class BitReader;
 class BitWriter;
 class HashTable;
+class MinHeap;
 
 struct SymbolFrequency {
     std::string symbol;
@@ -25,6 +26,11 @@ struct MergeRecord {
     int rightOrder;
     uint64_t mergedFrequency;
     int mergedOrder;
+};
+
+struct HeapStep {
+    std::string action;
+    std::vector<std::string> arrayItems;
 };
 
 class HuffmanTree {
@@ -64,7 +70,11 @@ public:
     HuffmanTree& operator=(const HuffmanTree&) = delete;
 
     void clear();
-    uint64_t buildWithHeap(const std::vector<SymbolFrequency>& items, std::vector<MergeRecord>* mergeLog = nullptr);
+    uint64_t buildWithHeap(
+        const std::vector<SymbolFrequency>& items,
+        std::vector<MergeRecord>* mergeLog = nullptr,
+        std::vector<HeapStep>* stepLog = nullptr
+    );
     uint64_t buildWithSortedList(const std::vector<SymbolFrequency>& items);
     void writeToBits(BitWriter& writer, bool wordMode) const;
     void readFromBits(BitReader& reader, bool wordMode);

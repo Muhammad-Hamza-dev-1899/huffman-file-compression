@@ -98,3 +98,7 @@ bool MinHeap::isEmpty() const {
 uint64_t MinHeap::getComparisons() const {
     return comparisons;
 }
+
+const vector<HuffmanNode*>& MinHeap::getNodes() const {
+    return nodes;
+}

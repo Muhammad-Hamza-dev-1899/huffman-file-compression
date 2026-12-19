@@ -50,7 +50,7 @@ $(BUILD_DIR)/HuffmanTree.o: src/HuffmanTree.cpp include/HuffmanTree.h include/Mi
 $(BUILD_DIR)/Checksum.o: src/Checksum.cpp include/Checksum.h | $(BUILD_DIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/Compressor.o: src/Compressor.cpp include/Compressor.h include/Checksum.h include/HuffmanTree.h include/HashTable.h include/HuffmanNode.h include/BitWriter.h include/BitReader.h | $(BUILD_DIR)
+$(BUILD_DIR)/Compressor.o: src/Compressor.cpp include/Compressor.h include/Checksum.h include/HuffmanTree.h include/HashTable.h include/MinHeap.h include/HuffmanNode.h include/BitWriter.h include/BitReader.h | $(BUILD_DIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/main.o: src/main.cpp include/Compressor.h | $(BUILD_DIR)
@@ -101,7 +101,7 @@ $(SAN_OBJ_DIR)/HuffmanTree.o: src/HuffmanTree.cpp include/HuffmanTree.h include/
 $(SAN_OBJ_DIR)/Checksum.o: src/Checksum.cpp include/Checksum.h | $(SAN_OBJ_DIR)
 	$(CXX) $(CPPFLAGS) $(SAN_CXXFLAGS) -c $< -o $@
 
-$(SAN_OBJ_DIR)/Compressor.o: src/Compressor.cpp include/Compressor.h include/Checksum.h include/HuffmanTree.h include/HashTable.h include/HuffmanNode.h include/BitWriter.h include/BitReader.h | $(SAN_OBJ_DIR)
+$(SAN_OBJ_DIR)/Compressor.o: src/Compressor.cpp include/Compressor.h include/Checksum.h include/HuffmanTree.h include/HashTable.h include/MinHeap.h include/HuffmanNode.h include/BitWriter.h include/BitReader.h | $(SAN_OBJ_DIR)
 	$(CXX) $(CPPFLAGS) $(SAN_CXXFLAGS) -c $< -o $@
 
 $(SAN_OBJ_DIR)/main.o: src/main.cpp include/Compressor.h | $(SAN_OBJ_DIR)

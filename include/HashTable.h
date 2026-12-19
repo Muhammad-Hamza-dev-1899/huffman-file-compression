@@ -37,6 +37,8 @@ public:
     int getBucketCount() const;
     double loadFactor() const;
     int getBucketIndex(const std::string& key) const;
+    int getBucketsInUse() const;
+    int getLongestChain() const;
 
     const std::string& getKeyAt(int appearanceIndex) const;
     uint64_t getCountAt(int appearanceIndex) const;

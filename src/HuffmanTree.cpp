@@ -10,6 +10,32 @@
 
 using namespace std;
 
+namespace {
+
+string describeHeapNode(const HuffmanNode* node) {
+    if (node->isLeaf()) {
+        return HuffmanTree::formatSymbol(node->symbol);
+    }
+    return "#" + to_string(node->order);
+}
+
+void recordHeapStep(const string& action, const MinHeap& heap, vector<HeapStep>* stepLog) {
+    if (stepLog == nullptr) {
+        return;
+    }
+
+    HeapStep step;
+    step.action = action;
+    const vector<HuffmanNode*>& nodes = heap.getNodes();
+    step.arrayItems.reserve(nodes.size());
+    for (size_t i = 0; i < nodes.size(); i++) {
+        step.arrayItems.push_back(describeHeapNode(nodes[i]) + ":" + to_string(nodes[i]->frequency));
+    }
+    stepLog->push_back(step);
+}
+
+}
+
 HuffmanTree::HuffmanTree() {
     root = nullptr;
     leafCount = 0;
@@ -120,12 +146,19 @@ void HuffmanTree::generateCodeTable() {
     finalizeTree(leafCount);
 }
 
-uint64_t HuffmanTree::buildWithHeap(const vector<SymbolFrequency>& items, vector<MergeRecord>* mergeLog) {
+uint64_t HuffmanTree::buildWithHeap(
+    const vector<SymbolFrequency>& items,
+    vector<MergeRecord>* mergeLog,
+    vector<HeapStep>* stepLog
+) {
     validateItems(items);
 
     clear();
     if (mergeLog != nullptr) {
         mergeLog->clear();
+    }
+    if (stepLog != nullptr) {
+        stepLog->clear();
     }
 
     MinHeap heap;
@@ -143,6 +176,7 @@ uint64_t HuffmanTree::buildWithHeap(const vector<SymbolFrequency>& items, vector
                 delete leaf;
                 throw;
             }
+            recordHeapStep("insert " + describeHeapNode(leaf), heap, stepLog);
         }
 
         // We take the two smallest nodes from the heap because they belong at the
@@ -151,13 +185,16 @@ uint64_t HuffmanTree::buildWithHeap(const vector<SymbolFrequency>& items, vector
         // becomes the right child (bit 1) so ties stay deterministic across runs.
         while (heap.size() > 1) {
             HuffmanNode* leftChild = heap.extractMin();
+            recordHeapStep("extract " + describeHeapNode(leftChild), heap, stepLog);
             HuffmanNode* rightChild = nullptr;
             HuffmanNode* parentNode = nullptr;
             try {
                 rightChild = heap.extractMin();
+                recordHeapStep("extract " + describeHeapNode(rightChild), heap, stepLog);
                 parentNode = mergeNodes(leftChild, rightChild, nextOrder, mergeLog);
                 nextOrder++;
                 heap.insert(parentNode);
+                recordHeapStep("insert " + describeHeapNode(parentNode), heap, stepLog);
             } catch (...) {
                 if (parentNode != nullptr) {
                     // parentNode owns both children, so destroying it frees all three once.
@@ -171,6 +208,7 @@ uint64_t HuffmanTree::buildWithHeap(const vector<SymbolFrequency>& items, vector
         }
 
         root = heap.extractMin();
+        recordHeapStep("extract " + describeHeapNode(root), heap, stepLog);
     } catch (...) {
         while (!heap.isEmpty()) {
             destroySubtree(heap.extractMin());

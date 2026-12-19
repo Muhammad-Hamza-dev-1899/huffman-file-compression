@@ -53,14 +53,48 @@ int main(int argc, char* argv[]) {
         }
 
         if (command == "show") {
-            if (argc != 3) {
+            if (argc == 3) {
+                string arg = argv[2];
+                if (arg == "--steps" || arg == "--words") {
+                    throw invalid_argument(
+                        "Missing input path after " + arg + ". Expected: ./huff show " + arg + " <input>"
+                    );
+                }
+                Compressor::showFile(argv[2], false);
+                return 0;
+            }
+            if (argc == 4) {
+                string option = argv[2];
+                if (option == "--steps") {
+                    if (string(argv[3]) == "--words") {
+                        throw invalid_argument("Cannot combine --steps and --words in show.");
+                    }
+                    Compressor::showFile(argv[3], true);
+                    return 0;
+                }
+                if (option == "--words") {
+                    if (string(argv[3]) == "--steps") {
+                        throw invalid_argument("Cannot combine --steps and --words in show.");
+                    }
+                    Compressor::showWordsReport(argv[3]);
+                    return 0;
+                }
                 throw invalid_argument(
-                    "Wrong arguments for show (got " + to_string(argc - 1) +
-                    "). Expected: ./huff show <input>"
+                    "Unknown show option '" + option + "'. Expected --steps or --words."
                 );
             }
-            Compressor::showFile(argv[2]);
-            return 0;
+            if (argc == 5) {
+                string first = argv[2];
+                string second = argv[3];
+                if ((first == "--steps" && second == "--words") ||
+                    (first == "--words" && second == "--steps")) {
+                    throw invalid_argument("Cannot combine --steps and --words in show.");
+                }
+            }
+            throw invalid_argument(
+                "Wrong arguments for show (got " + to_string(argc - 1) +
+                "). Expected: ./huff show [--steps | --words] <input>"
+            );
         }
 
         throw invalid_argument("Unknown command: " + command);

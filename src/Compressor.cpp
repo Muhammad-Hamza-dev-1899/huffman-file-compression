@@ -4,6 +4,7 @@
 #include "Checksum.h"
 #include "HashTable.h"
 #include "HuffmanTree.h"
+#include "MinHeap.h"
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -347,6 +348,79 @@ vector<uint8_t> decodeHuffmanPayload(const vector<uint8_t>& compressedBytes, con
     return outputBytes;
 }
 
+void printHeapStepsSection(const vector<HeapStep>& heapSteps, size_t distinctCount) {
+    cout << "=== Heap Steps ===\n";
+    if (distinctCount > 16) {
+        cout << "Skipped (input has " << distinctCount
+             << " distinct symbols; heap steps are shown for at most 16).\n";
+        return;
+    }
+
+    for (size_t i = 0; i < heapSteps.size(); i++) {
+        cout << left << setw(13) << heapSteps[i].action << "[";
+        for (size_t j = 0; j < heapSteps[i].arrayItems.size(); j++) {
+            if (j > 0) {
+                cout << ", ";
+            }
+            cout << heapSteps[i].arrayItems[j];
+        }
+        cout << "]\n";
+    }
+}
+
+vector<HuffmanNode*> selectTopTenWords(const HashTable& wordCounts) {
+    const int TOP_LIMIT = 10;
+    MinHeap topHeap;
+    vector<HuffmanNode*> selected;
+
+    try {
+        for (int i = 0; i < wordCounts.size(); i++) {
+            // MinHeap removes smaller order values first on frequency ties.
+            // Storing -i as order makes later-appearing words smaller than earlier
+            // ones, so the heap evicts later ties first and keeps earlier ones.
+            HuffmanNode* candidate = new HuffmanNode(
+                wordCounts.getKeyAt(i),
+                wordCounts.getCountAt(i),
+                -i
+            );
+            try {
+                topHeap.insert(candidate);
+            } catch (...) {
+                delete candidate;
+                throw;
+            }
+            if (topHeap.size() > TOP_LIMIT) {
+                delete topHeap.extractMin();
+            }
+        }
+
+        while (!topHeap.isEmpty()) {
+            selected.push_back(topHeap.extractMin());
+        }
+    } catch (...) {
+        while (!topHeap.isEmpty()) {
+            delete topHeap.extractMin();
+        }
+        for (size_t i = 0; i < selected.size(); i++) {
+            delete selected[i];
+        }
+        throw;
+    }
+
+    // Reverse in place so the highest-frequency (and earliest-appearing) word is first.
+    size_t left = 0;
+    size_t right = selected.size();
+    while (left + 1 < right) {
+        right--;
+        HuffmanNode* temp = selected[left];
+        selected[left] = selected[right];
+        selected[right] = temp;
+        left++;
+    }
+
+    return selected;
+}
+
 }
 
 void Compressor::compressFile(const string& inputPath, const string& outputPath, bool wordMode) {
@@ -432,7 +506,7 @@ void Compressor::decompressFile(const string& inputPath, const string& outputPat
     cout << left << setw(16) << "Mode" << " : " << formatModeName(header.mode) << '\n';
 }
 
-void Compressor::showFile(const string& inputPath) {
+void Compressor::showFile(const string& inputPath, bool showSteps) {
     vector<uint8_t> inputBytes = readBinaryFile(inputPath);
 
     if (inputBytes.empty()) {
@@ -445,7 +519,12 @@ void Compressor::showFile(const string& inputPath) {
 
     HuffmanTree tree;
     vector<MergeRecord> merges;
-    tree.buildWithHeap(items, &merges);
+    vector<HeapStep> heapSteps;
+    if (showSteps && items.size() <= 16) {
+        tree.buildWithHeap(items, &merges, &heapSteps);
+    } else {
+        tree.buildWithHeap(items, &merges);
+    }
 
     cout << "=== Frequency Table ===\n";
     for (size_t i = 0; i < items.size(); i++) {
@@ -469,6 +548,11 @@ void Compressor::showFile(const string& inputPath) {
     }
     cout << '\n';
 
+    if (showSteps) {
+        printHeapStepsSection(heapSteps, items.size());
+        cout << '\n';
+    }
+
     cout << "=== Huffman Tree ===\n";
     tree.printSideways(cout);
     cout << '\n';
@@ -478,5 +562,50 @@ void Compressor::showFile(const string& inputPath) {
         uint8_t byteValue = static_cast<uint8_t>(items[i].symbol[0]);
         cout << left << setw(15) << HuffmanTree::formatSymbol(items[i].symbol)
              << " : " << tree.getCodeByByte(byteValue) << '\n';
+    }
+}
+
+void Compressor::showWordsReport(const string& inputPath) {
+    vector<uint8_t> inputBytes = readBinaryFile(inputPath);
+
+    if (inputBytes.empty()) {
+        cout << "=== Hash Table Report ===\n";
+        cout << "Input size      : 0 bytes (empty file)\n";
+        return;
+    }
+
+    HashTable wordCounts;
+    vector<SymbolFrequency> items = countWordFrequencies(inputBytes, wordCounts);
+
+    HuffmanTree tree;
+    tree.buildWithHeap(items);
+
+    cout << "=== Hash Table Report ===\n";
+    cout << left << setw(16) << "Distinct words" << " : " << wordCounts.size() << '\n';
+    cout << left << setw(16) << "Buckets" << " : " << wordCounts.getBucketCount() << '\n';
+    cout << left << setw(16) << "Load factor" << " : " << fixed << setprecision(4) << wordCounts.loadFactor() << '\n';
+    cout << left << setw(16) << "Buckets in use" << " : " << wordCounts.getBucketsInUse() << '\n';
+    cout << left << setw(16) << "Longest chain" << " : " << wordCounts.getLongestChain() << '\n';
+    cout << '\n';
+
+    vector<HuffmanNode*> topWords = selectTopTenWords(wordCounts);
+    cout << "=== Top 10 Words ===\n";
+    try {
+        for (size_t i = 0; i < topWords.size(); i++) {
+            int appearanceIndex = -topWords[i]->order;
+            string label = to_string(i + 1) + ". " + HuffmanTree::formatSymbol(topWords[i]->symbol);
+            cout << left << setw(16) << label << " : "
+                 << "freq=" << topWords[i]->frequency
+                 << ", code=" << tree.getCodeByOrder(appearanceIndex) << '\n';
+        }
+    } catch (...) {
+        for (size_t i = 0; i < topWords.size(); i++) {
+            delete topWords[i];
+        }
+        throw;
+    }
+
+    for (size_t i = 0; i < topWords.size(); i++) {
+        delete topWords[i];
     }
 }

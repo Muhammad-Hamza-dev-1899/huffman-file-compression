@@ -118,6 +118,32 @@ int HashTable::getBucketIndex(const string& key) const {
     return static_cast<int>(computeHash(key) % buckets.size());
 }
 
+int HashTable::getBucketsInUse() const {
+    int inUse = 0;
+    for (size_t i = 0; i < buckets.size(); i++) {
+        if (buckets[i] != nullptr) {
+            inUse++;
+        }
+    }
+    return inUse;
+}
+
+int HashTable::getLongestChain() const {
+    int longest = 0;
+    for (size_t i = 0; i < buckets.size(); i++) {
+        int chainLength = 0;
+        HashEntry* current = buckets[i];
+        while (current != nullptr) {
+            chainLength++;
+            current = current->next;
+        }
+        if (chainLength > longest) {
+            longest = chainLength;
+        }
+    }
+    return longest;
+}
+
 const string& HashTable::getKeyAt(int appearanceIndex) const {
     if (appearanceIndex < 0 || appearanceIndex >= static_cast<int>(orderedEntries.size())) {
         throw out_of_range("HashTable appearance index out of range: " + to_string(appearanceIndex));

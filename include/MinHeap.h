@@ -22,6 +22,7 @@ public:
     int size() const;
     bool isEmpty() const;
     uint64_t getComparisons() const;
+    const std::vector<HuffmanNode*>& getNodes() const;
 };
 
 #endif
