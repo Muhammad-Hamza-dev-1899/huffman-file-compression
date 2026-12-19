@@ -1,16 +1,43 @@
 #include "Compressor.h"
+#include "BitReader.h"
+#include "BitWriter.h"
 #include "HuffmanTree.h"
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 #include <vector>
 
 using namespace std;
 
 namespace {
+
+const uint8_t MODE_STORED = 0;
+const uint8_t MODE_BYTE = 1;
+const uint8_t MODE_WORD = 2;
+const size_t HEADER_SIZE = 13;
+
+void rejectSameFile(const string& inputPath, const string& outputPath) {
+    if (inputPath == outputPath) {
+        throw invalid_argument("Input and output cannot be the same file: " + inputPath);
+    }
+
+    error_code ec;
+    filesystem::path inCanonical = filesystem::weakly_canonical(inputPath, ec);
+    filesystem::path outCanonical = filesystem::weakly_canonical(outputPath, ec);
+    if (!ec && inCanonical == outCanonical) {
+        throw invalid_argument("Input and output refer to the same file: " + outputPath);
+    }
+
+    if (filesystem::exists(outputPath, ec) && filesystem::equivalent(inputPath, outputPath, ec)) {
+        if (!ec) {
+            throw invalid_argument("Input and output link to the same file: " + outputPath);
+        }
+    }
+}
 
 vector<uint8_t> readBinaryFile(const string& filePath) {
     filesystem::path pathObj(filePath);
@@ -44,6 +71,233 @@ vector<uint8_t> readBinaryFile(const string& filePath) {
     return bytes;
 }
 
+void writeBinaryFile(const string& filePath, const vector<uint8_t>& bytes) {
+    filesystem::path pathObj(filePath);
+    if (filesystem::is_directory(pathObj)) {
+        throw runtime_error("Output path is a directory, not a file: " + filePath);
+    }
+
+    ofstream outputFile(filePath, ios::binary | ios::trunc);
+    if (!outputFile.is_open()) {
+        throw runtime_error("Cannot open output file for writing: " + filePath);
+    }
+
+    if (!bytes.empty()) {
+        outputFile.write(reinterpret_cast<const char*>(bytes.data()), static_cast<streamsize>(bytes.size()));
+    }
+    outputFile.flush();
+    if (!outputFile) {
+        throw runtime_error("Failed while writing output file: " + filePath);
+    }
+}
+
+vector<uint8_t> buildHeader(uint8_t mode, uint64_t originalSize) {
+    vector<uint8_t> header;
+    header.reserve(HEADER_SIZE);
+    header.push_back('H');
+    header.push_back('U');
+    header.push_back('F');
+    header.push_back('C');
+    header.push_back(mode);
+
+    // We write the 64-bit original size byte by byte in little-endian order so
+    // the file format stays independent of host endianness.
+    for (int i = 0; i < 8; i++) {
+        uint8_t byteValue = static_cast<uint8_t>((originalSize >> (8 * i)) & 0xFFu);
+        header.push_back(byteValue);
+    }
+    return header;
+}
+
+string formatModeName(uint8_t mode) {
+    if (mode == MODE_STORED) {
+        return "stored unchanged (0)";
+    }
+    if (mode == MODE_BYTE) {
+        return "byte Huffman (1)";
+    }
+    if (mode == MODE_WORD) {
+        return "word Huffman (2)";
+    }
+    return "unknown (" + to_string(static_cast<int>(mode)) + ")";
+}
+
+void printCompressSummary(uint64_t originalSize, size_t compressedSize, uint8_t mode) {
+    cout << left << setw(16) << "Original size" << " : " << originalSize << " bytes\n";
+    cout << left << setw(16) << "Compressed size" << " : " << compressedSize << " bytes\n";
+    if (originalSize == 0) {
+        cout << left << setw(16) << "Ratio" << " : n/a\n";
+    } else {
+        double ratio = (static_cast<double>(compressedSize) * 100.0) / static_cast<double>(originalSize);
+        cout << left << setw(16) << "Ratio" << " : " << fixed << setprecision(2) << ratio << "%\n";
+    }
+    cout << left << setw(16) << "Mode" << " : " << formatModeName(mode) << '\n';
+}
+
+}
+
+void Compressor::compressFile(const string& inputPath, const string& outputPath) {
+    vector<uint8_t> inputBytes = readBinaryFile(inputPath);
+    rejectSameFile(inputPath, outputPath);
+
+    uint64_t originalSize = static_cast<uint64_t>(inputBytes.size());
+    size_t storedTotalSize = HEADER_SIZE + inputBytes.size();
+
+    if (inputBytes.empty()) {
+        vector<uint8_t> outputBytes = buildHeader(MODE_STORED, 0);
+        writeBinaryFile(outputPath, outputBytes);
+        printCompressSummary(originalSize, outputBytes.size(), MODE_STORED);
+        return;
+    }
+
+    uint64_t frequencies[256] = {0};
+    for (size_t i = 0; i < inputBytes.size(); i++) {
+        unsigned char byteValue = static_cast<unsigned char>(inputBytes[i]);
+        frequencies[byteValue]++;
+    }
+
+    vector<SymbolFrequency> items;
+    for (int byteValue = 0; byteValue < 256; byteValue++) {
+        if (frequencies[byteValue] > 0) {
+            SymbolFrequency entry;
+            entry.symbol.assign(1, static_cast<char>(byteValue));
+            entry.frequency = frequencies[byteValue];
+            items.push_back(entry);
+        }
+    }
+
+    HuffmanTree tree;
+    tree.buildWithHeap(items);
+
+    BitWriter treeWriter;
+    tree.writeToBits(treeWriter, false);
+    treeWriter.flush();
+
+    BitWriter dataWriter;
+    for (size_t i = 0; i < inputBytes.size(); i++) {
+        dataWriter.writeBits(tree.getCodeByByte(inputBytes[i]));
+    }
+    dataWriter.flush();
+
+    const vector<uint8_t>& treeBytes = treeWriter.getBytes();
+    const vector<uint8_t>& dataBytes = dataWriter.getBytes();
+    size_t huffmanTotalSize = HEADER_SIZE + treeBytes.size() + dataBytes.size();
+
+    // If Huffman coding does not produce a strictly smaller file than storing
+    // the raw bytes after the 13-byte header, we fall back to mode 0.
+    if (huffmanTotalSize >= storedTotalSize) {
+        vector<uint8_t> outputBytes = buildHeader(MODE_STORED, originalSize);
+        outputBytes.insert(outputBytes.end(), inputBytes.begin(), inputBytes.end());
+        writeBinaryFile(outputPath, outputBytes);
+        printCompressSummary(originalSize, outputBytes.size(), MODE_STORED);
+        return;
+    }
+
+    vector<uint8_t> outputBytes = buildHeader(MODE_BYTE, originalSize);
+    outputBytes.insert(outputBytes.end(), treeBytes.begin(), treeBytes.end());
+    outputBytes.insert(outputBytes.end(), dataBytes.begin(), dataBytes.end());
+    writeBinaryFile(outputPath, outputBytes);
+    printCompressSummary(originalSize, outputBytes.size(), MODE_BYTE);
+}
+
+void Compressor::decompressFile(const string& inputPath, const string& outputPath) {
+    vector<uint8_t> compressedBytes = readBinaryFile(inputPath);
+    rejectSameFile(inputPath, outputPath);
+
+    if (compressedBytes.size() < HEADER_SIZE) {
+        throw runtime_error(
+            "Damaged file: expected at least " + to_string(HEADER_SIZE) +
+            " header bytes, got " + to_string(compressedBytes.size()) + "."
+        );
+    }
+
+    if (compressedBytes[0] != 'H' || compressedBytes[1] != 'U' ||
+        compressedBytes[2] != 'F' || compressedBytes[3] != 'C') {
+        ostringstream sigHex;
+        sigHex << hex << setfill('0')
+               << setw(2) << static_cast<int>(compressedBytes[0]) << " "
+               << setw(2) << static_cast<int>(compressedBytes[1]) << " "
+               << setw(2) << static_cast<int>(compressedBytes[2]) << " "
+               << setw(2) << static_cast<int>(compressedBytes[3]);
+        throw runtime_error("Invalid file signature (expected HUFC, got bytes: " + sigHex.str() + ").");
+    }
+
+    uint8_t mode = compressedBytes[4];
+    if (mode != MODE_STORED && mode != MODE_BYTE && mode != MODE_WORD) {
+        throw runtime_error("Unknown compression mode: " + to_string(static_cast<int>(mode)) + ".");
+    }
+
+    uint64_t originalSize = 0;
+    for (int i = 0; i < 8; i++) {
+        originalSize |= (static_cast<uint64_t>(compressedBytes[5 + i]) << (8 * i));
+    }
+
+    // We never call outputBytes.reserve(originalSize) because a corrupted header
+    // could claim an arbitrarily large size and trigger an immediate bad_alloc.
+    vector<uint8_t> outputBytes;
+
+    if (mode == MODE_STORED) {
+        uint64_t payloadSize = static_cast<uint64_t>(compressedBytes.size() - HEADER_SIZE);
+        if (payloadSize != originalSize) {
+            throw runtime_error(
+                "Damaged stored file: header states " + to_string(originalSize) +
+                " bytes, but payload has " + to_string(payloadSize) + " bytes."
+            );
+        }
+        outputBytes.insert(outputBytes.end(), compressedBytes.begin() + HEADER_SIZE, compressedBytes.end());
+    } else {
+        if (originalSize == 0) {
+            throw runtime_error("Damaged file: compressed mode cannot have original size 0.");
+        }
+
+        vector<uint8_t> payload(compressedBytes.begin() + HEADER_SIZE, compressedBytes.end());
+        BitReader reader(payload);
+
+        HuffmanTree tree;
+        tree.readFromBits(reader, mode == MODE_WORD);
+        reader.alignToByte();
+
+        const HuffmanNode* root = tree.getRoot();
+        if (root == nullptr) {
+            throw runtime_error("Damaged file: decoded Huffman tree is empty.");
+        }
+
+        if (root->isLeaf()) {
+            while (outputBytes.size() < originalSize) {
+                int bit = reader.readBit();
+                if (bit != 0) {
+                    throw runtime_error("Damaged file: unexpected 1 bit in single-symbol code stream.");
+                }
+                if (outputBytes.size() + root->symbol.size() > originalSize) {
+                    throw runtime_error("Damaged file: decoded output exceeds stated original size.");
+                }
+                for (size_t i = 0; i < root->symbol.size(); i++) {
+                    outputBytes.push_back(static_cast<uint8_t>(root->symbol[i]));
+                }
+            }
+        } else {
+            while (outputBytes.size() < originalSize) {
+                const HuffmanNode* currentNode = root;
+                while (!currentNode->isLeaf()) {
+                    int bit = reader.readBit();
+                    currentNode = (bit == 0) ? currentNode->left : currentNode->right;
+                }
+                if (outputBytes.size() + currentNode->symbol.size() > originalSize) {
+                    throw runtime_error("Damaged file: decoded output exceeds stated original size.");
+                }
+                for (size_t i = 0; i < currentNode->symbol.size(); i++) {
+                    outputBytes.push_back(static_cast<uint8_t>(currentNode->symbol[i]));
+                }
+            }
+        }
+    }
+
+    // All decoding succeeded in memory, so only now do we open and write the output file.
+    writeBinaryFile(outputPath, outputBytes);
+
+    cout << left << setw(16) << "Compressed size" << " : " << compressedBytes.size() << " bytes\n";
+    cout << left << setw(16) << "Original size" << " : " << outputBytes.size() << " bytes\n";
+    cout << left << setw(16) << "Mode" << " : " << formatModeName(mode) << '\n';
 }
 
 void Compressor::showFile(const string& inputPath) {

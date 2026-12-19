@@ -71,3 +71,19 @@
 - **Why this one was chosen:** A pseudo-EOF symbol adds a 257th code to byte mode, breaking 8-bit leaf encoding (`1 + 8 = 9` bits) and enlarging all leaf codes. Storing the original size works identically in byte mode, word mode, and stored mode, and lets the decoder stop cleanly before the zero-padding bits in the final byte.
 - **Cost:** 8 bytes in the fixed 13-byte header.
 - **Why it matters to this project:** Ensures exact byte-for-byte restoration for both byte-level and word-level Huffman files without corrupting the last few padding bits.
+
+## 10. Stored Mode Fallback (Mode 0)
+
+- **Decision:** Fall back to storing the original bytes unchanged (mode `0`) whenever the input is empty or `13 + treeBytes + dataBytes >= 13 + originalSize`.
+- **Other options:** Always writing Huffman-coded output even when the file grows larger than the raw data plus header.
+- **Why this one was chosen:** Tiny files, uniform random files, and already-compressed files have little or no redundancy, so the tree header would cause unbounded expansion. Mode `0` caps worst-case growth at exactly 13 bytes.
+- **Cost:** One mode check and storing the raw payload when Huffman does not shrink the file.
+- **Why it matters to this project:** Ensures predictable worst-case file sizes (13 bytes for empty, 14 for single byte, 269 for all 256 byte values).
+
+## 11. Refusing to Trust the Header Size and In-Memory Decoding
+
+- **Decision:** Never call `reserve(originalSize)` from the header's size field, and finish decoding completely in memory before opening the output file.
+- **Other options:** Pre-allocating an `originalSize` byte buffer upfront, or streaming decoded bytes directly to the output file as bits are read.
+- **Why this one was chosen:** A corrupted or malicious header could claim `2^64 - 1` bytes and crash the program with `std::bad_alloc` or an out-of-memory kill. Streaming directly to disk would leave a truncated or garbage output file whenever the input fails halfway through.
+- **Cost:** Output buffer grows dynamically during decoding and holds the decoded file in memory before writing.
+- **Why it matters to this project:** Damaged or truncated inputs fail cleanly with an error message and never leave behind a half-written output file.

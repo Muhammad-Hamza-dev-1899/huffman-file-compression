@@ -5,6 +5,8 @@
 
 class Compressor {
 public:
+    static void compressFile(const std::string& inputPath, const std::string& outputPath);
+    static void decompressFile(const std::string& inputPath, const std::string& outputPath);
     static void showFile(const std::string& inputPath);
 };
 
