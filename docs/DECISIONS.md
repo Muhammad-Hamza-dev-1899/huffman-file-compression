@@ -36,8 +36,8 @@
 
 - **Decision:** Generate the code table and destroy the tree using recursive preorder and postorder traversals.
 - **Other options:** An explicit manual stack (`std::vector`) for iterative DFS.
-- **Why this one was chosen:** Recursive traversals mirror the tree definition directly and take only a few lines of readable code. In a valid Huffman tree, reaching depth `d` requires at least `F(d + 2)` total frequency (Fibonacci growth), so for any 64-bit file size (`< 2^64`) the true tree depth never exceeds 92, well within the default call stack.
-- **Cost:** Each level uses one stack frame, so the decoder must enforce a maximum depth limit on untrusted input to prevent stack overflow from a corrupted stream of consecutive `0` bits.
+- **Why this one was chosen:** Recursive traversals mirror the tree definition directly and take only a few lines of readable code. In a valid Huffman tree, reaching depth `d` requires at least `F(d + 2)` total frequency (Fibonacci growth), so for any 64-bit file size (`< 2^64`) the true tree depth never exceeds 91 (capped at 92).
+- **Cost:** Each level uses one stack frame, so the decoder enforces a depth cap of 92 on untrusted input to prevent stack overflow and excessive memory use.
 - **Why it matters to this project:** Code generation visits `O(k)` nodes cleanly while staying safe against stack overflow on damaged files.
 
 ## 6. Single Owner for Tree Nodes and Disabled Copying
@@ -53,7 +53,7 @@
 - **Decision:** Pack bits most significant bit first inside `BitWriter` and `BitReader`, and pad the serialized Huffman tree to a whole byte before the encoded data begins.
 - **Other options:** Least significant bit first packing, or concatenating data bits immediately after the last tree bit without byte alignment.
 - **Why this one was chosen:** MSB-first order matches left-to-right binary code notation (`01011000` is literally `0x58`), making hex dumps readable by hand. Padding the tree separately keeps tree encoding independent from payload encoding and simplifies byte-level sizing checks.
-- **Cost:** At most 7 padding bits between the tree and the compressed data (less than 1 byte per file).
+- **Cost:** At most 7 padding bits between the tree and the compressed data (less than 1 byte per file), and unused padding bits must be verified as `0` on decode.
 - **Why it matters to this project:** The serialized tree for `abracadabra` matches the exact 7-byte hex sequence in the specification (`58 4b 1d 91 62 b9 00`).
 
 ## 8. Storing the Huffman Tree vs. Storing Frequencies
@@ -61,24 +61,24 @@
 - **Decision:** Write the Huffman tree shape and leaf symbols in preorder (`0` for internal, `1` + symbol for leaf) instead of storing the frequency table.
 - **Other options:** Storing the full 256-entry frequency table (2,048 bytes) or storing `(symbol, frequency)` pairs.
 - **Why this one was chosen:** Storing the tree takes `10k - 1` bits (at most 320 bytes for 256 byte symbols), which is far smaller than storing 64-bit frequencies, and lets the decoder rebuild the exact decoding tree directly without running the min-heap again.
-- **Cost:** The decoder depends on the serialized tree bits being well-formed and cannot reconstruct symbol frequencies from the header.
-- **Why it matters to this project:** Keeps header overhead small enough that even tiny texts like `abracadabra` (11 bytes) and short repeated texts compress cleanly.
+- **Cost:** The decoder depends on the serialized tree bits being well-formed and cannot reconstruct symbol frequencies from the header. For very small inputs like `abracadabra` (11 bytes), the 17-byte header and 7-byte tree still outweigh the savings from 3 bytes of packed codes, growing the compressed file from 11 to 27 bytes (still 1 byte smaller than stored mode's 28 bytes).
+- **Why it matters to this project:** Keeps tree overhead small enough that medium and large repetitive files compress effectively while limiting byte-mode tree metadata to 320 bytes.
 
 ## 9. Storing the Original Size in the Header
 
 - **Decision:** Store the original uncompressed file size as an 8-byte unsigned little-endian integer in the header.
 - **Other options:** Adding a pseudo-EOF symbol (`256`) to the alphabet, or writing a bit-padding count byte.
 - **Why this one was chosen:** A pseudo-EOF symbol adds a 257th code to byte mode, breaking 8-bit leaf encoding (`1 + 8 = 9` bits) and enlarging all leaf codes. Storing the original size works identically in byte mode, word mode, and stored mode, and lets the decoder stop cleanly before the zero-padding bits in the final byte.
-- **Cost:** 8 bytes in the fixed 13-byte header.
+- **Cost:** 8 bytes in the fixed 17-byte header.
 - **Why it matters to this project:** Ensures exact byte-for-byte restoration for both byte-level and word-level Huffman files without corrupting the last few padding bits.
 
 ## 10. Stored Mode Fallback (Mode 0)
 
-- **Decision:** Fall back to storing the original bytes unchanged (mode `0`) whenever the input is empty or `13 + treeBytes + dataBytes >= 13 + originalSize`.
+- **Decision:** Fall back to storing the original bytes unchanged (mode `0`) whenever the input is empty or `17 + treeBytes + dataBytes >= 17 + originalSize`.
 - **Other options:** Always writing Huffman-coded output even when the file grows larger than the raw data plus header.
-- **Why this one was chosen:** Tiny files, uniform random files, and already-compressed files have little or no redundancy, so the tree header would cause unbounded expansion. Mode `0` caps worst-case growth at exactly 13 bytes.
+- **Why this one was chosen:** Tiny files, uniform random files, and already-compressed files have little or no redundancy. Even though the byte-mode tree is bounded at 320 bytes, adding up to 320 bytes of tree plus code expansion on incompressible inputs (or thousands of word tokens in word mode) would still inflate files past raw storage. Mode `0` caps worst-case growth at the 17-byte header.
 - **Cost:** One mode check and storing the raw payload when Huffman does not shrink the file.
-- **Why it matters to this project:** Ensures predictable worst-case file sizes (13 bytes for empty, 14 for single byte, 269 for all 256 byte values).
+- **Why it matters to this project:** Ensures predictable worst-case file sizes (17 bytes for empty, 18 for single byte, 273 for all 256 byte values).
 
 ## 11. Refusing to Trust the Header Size and In-Memory Decoding
 
@@ -118,4 +118,28 @@
 - **Other options:** Splitting only on whitespace (`' '`, `'\n'`, `'\t'`) with arbitrary-length tokens.
 - **Why this one was chosen:** Whitespace splitting lumps punctuation with words (making `"cat"` and `"cat,"` different symbols) and allows arbitrarily long tokens that cannot fit in an 8-bit leaf length field. Splitting ASCII letter runs at 255 bytes caps every leaf length to 1 byte (`1..255`) and compresses spaces, punctuation, and repeated words cleanly.
 - **Cost:** Non-English UTF-8 words are tokenized byte by byte, and runs of more than 255 ASCII letters (such as 1,000 copies of `'a'`) emit multiple 255-byte tokens.
-- **Why it matters to this project:** Produces dramatic size savings on structured English text (`the cat ` repeated 500 times drops from 1,271 bytes to 399 bytes) while remaining 100% lossless on arbitrary binary data.
+- **Why it matters to this project:** Produces dramatic size savings on structured English text (`the cat ` repeated 500 times drops from 1,275 bytes to 403 bytes) while remaining 100% lossless on arbitrary binary data.
+
+## 16. CRC-32 Checksum in the Header
+
+- **Decision:** Store a 4-byte little-endian CRC-32 checksum of the uncompressed input bytes right after the original size (making the header 17 bytes in all modes), computed bit by bit with reflected polynomial `0xEDB88320`.
+- **Other options:** Using a simple byte sum / XOR checksum, or keeping a 256-entry CRC lookup table.
+- **Why this one was chosen:** Without a checksum, a single flipped bit in packed Huffman codes frequently produces another valid codeword sequence of the exact same byte length, silently corrupting the restored file. A simple byte sum misses swapped bytes and compensating bit flips, whereas CRC-32 catches all single-bit, double-bit, and burst errors up to 32 bits. Computing it bit by bit avoids a 1 KB table and keeps the implementation concise.
+- **Cost:** 4 extra bytes in every header and `8 * n` bit iterations when compressing or decompressing.
+- **Why it matters to this project:** Guarantees that any single-bit flip anywhere in a compressed file is detected before writing the output file.
+
+## 17. Depth Limit of 92 and Skipping the Code Table on Decode
+
+- **Decision:** Lower `MAX_TREE_DEPTH` from 4096 to 92 in `readNodeFromBits`, and skip building `codesByOrder` and `byteCodes` inside `readFromBits` (exposing `generateCodeTable()` separately for tests that inspect codes).
+- **Other options:** Leaving `MAX_TREE_DEPTH` at 4096 and always populating the code table after deserializing a tree.
+- **Why this one was chosen:** A real Huffman tree for any 64-bit input size cannot exceed depth 91 (`F(94) > 2^64 - 1`). Allowing depth 4096 let a 575 KB damaged file build a 4,096-deep tree and copy thousands of multi-kilobyte code strings into `codesByOrder`, spiking peak memory to 554 MB. The decoder walks the tree directly and never reads `codesByOrder`.
+- **Cost:** Callers that deserialize a tree and want string codes (such as unit tests) must call `generateCodeTable()` explicitly.
+- **Why it matters to this project:** Caps memory usage on crafted deep or wide damaged trees to a few megabytes while protecting the call stack.
+
+## 18. Extending `show` with `--steps` and `--words`
+
+- **Decision:** Keep plain `show` unchanged, add `--steps` to log `MinHeap` array snapshots only when requested (for up to 16 distinct symbols), and add `--words` to print `HashTable` diagnostics plus the top 10 words selected via a 10-entry `MinHeap`.
+- **Other options:** Always logging heap array snapshots during compression, or sorting all `k` words in `show --words` to find the top 10.
+- **Why this one was chosen:** Passing an optional `stepLog` pointer (`nullptr` by default) keeps normal compression free of string-formatting overhead. Limiting `--steps` to 16 symbols keeps terminal output readable, and using a 10-entry `MinHeap` with `-appearanceOrder` demonstrates `O(k log 10)` top-k selection with deterministic first-appearance ties without `std::sort`.
+- **Cost:** One `getNodes()` accessor on `MinHeap` and two bucket inspection methods on `HashTable`.
+- **Why it matters to this project:** Makes the internal state of `MinHeap` and `HashTable` directly observable on real inputs for testing and viva inspection.

@@ -1,29 +1,29 @@
 # Huffman File Compressor
 
-A C++17 command-line file compressor and decompressor using Huffman coding, built around hand-written data structures (`MinHeap`, `SortedList`, `HashTable`, `HuffmanTree`, `BitWriter`, and `BitReader`) with no standard associative containers, heap helpers, or external libraries.
+A C++17 command-line file compressor and decompressor using Huffman coding, built around hand-written data structures (`MinHeap`, `SortedList`, `HashTable`, `HuffmanTree`, `BitWriter`, `BitReader`, and `computeCrc32`) with no standard associative containers, heap helpers, or external libraries.
 
 ## Group members
 
 
 
-
 ## Features
 
-- **Byte-level Huffman compression (`compress`)**: Counts raw bytes (`0..255`), builds a deterministic Huffman tree, writes a compact 13-byte header + preorder tree + MSB-first packed bitstream, and restores the exact original bytes.
-- **Word-level Huffman compression (`compress --words`)**: Tokenizes runs of ASCII letters (up to 255 bytes) and single non-letter bytes into a hand-written separate-chaining `HashTable`, often improving compression on large English text.
-- **Stored-mode fallback (mode `0`)**: Automatically stores raw bytes unchanged after the 13-byte header if Huffman coding does not shrink the file, limiting growth to at most 13 bytes.
-- **Tree inspection (`show`)**: Displays the byte frequency table, every min-heap merge step in order, a sideways ASCII tree diagram, and the generated prefix-free code table.
-- **Strict error handling**: Rejects missing files, directory inputs, identical input/output paths, unwritable outputs, invalid signatures, unknown modes, truncated headers/trees/data, zero-length symbols, and oversized decoded output before touching the output file.
+- **Byte-level Huffman compression (`compress`)**: Counts raw bytes (`0..255`), builds a deterministic Huffman tree, writes a 17-byte header (signature, mode, original size, and CRC-32) + preorder tree + MSB-first packed bitstream, and restores the exact original bytes.
+- **Word-level Huffman compression (`compress --words`)**: Tokenizes runs of ASCII letters (up to 255 bytes) and single non-letter bytes into a hand-written separate-chaining `HashTable`, shrinking larger English prose further.
+- **Stored-mode fallback (mode `0`)**: Automatically stores raw bytes unchanged after the 17-byte header if Huffman coding does not shrink the file, limiting growth to at most 17 bytes.
+- **Tree and structure inspection (`show`)**: Displays byte frequencies, heap merges, a sideways ASCII tree diagram, and prefix-free codes. Optional `--steps` logs every heap array state (for up to 16 distinct symbols), and `--words` prints `HashTable` load/chain metrics and the top 10 words via a bounded `MinHeap`.
+- **Strict verification and error handling**: Rejects missing files, directory inputs, identical input/output paths, unwritable outputs, invalid signatures, unknown modes, trees deeper than 92, non-zero padding bits, trailing bytes, oversized decoded output, and CRC-32 mismatches before touching the output file.
 
 ## Build and Run
 
 Requires `g++` (C++17) and `make` on Linux.
 
 ```bash
-make          # Build ./huff with -std=c++17 -Wall -Wextra -O2
-make test     # Run all unit tests and round-trip/truncation checks
-make bench    # Build and run MinHeap vs. SortedList queue benchmark
-make clean    # Remove build artifacts and binaries
+make            # Build ./huff with -std=c++17 -Wall -Wextra -O2
+make test       # Run all unit tests and round-trip/error checks
+make sanitize   # Build and run all tests with ASan + UBSan in build-sanitize/
+make bench      # Build and run MinHeap vs. SortedList queue benchmark
+make clean      # Remove build/, build-sanitize/, test binaries, and ./huff
 ```
 
 ### Commands
@@ -33,6 +33,8 @@ make clean    # Remove build artifacts and binaries
 ./huff compress --words <input> <output>
 ./huff decompress <input> <output>
 ./huff show <input>
+./huff show --steps <input>
+./huff show --words <input>
 ```
 
 ## Example Session
@@ -73,12 +75,12 @@ Merge 4         : 'a' (5, order 0) + #7 (6, order 7) -> #8 (11)
 
 $ ./huff compress abra.txt abra.huf
 Original size    : 11 bytes
-Compressed size  : 23 bytes
-Ratio            : 209.09%
+Compressed size  : 27 bytes
+Ratio            : 245.45%
 Mode             : byte Huffman (1)
 
 $ ./huff decompress abra.huf abra_restored.txt
-Compressed size  : 23 bytes
+Compressed size  : 27 bytes
 Original size    : 11 bytes
 Mode             : byte Huffman (1)
 
@@ -89,7 +91,7 @@ $ cmp abra.txt abra_restored.txt
 
 ```text
 include/   HuffmanNode.h  MinHeap.h  SortedList.h  HashTable.h
-           HuffmanTree.h  BitWriter.h  BitReader.h  Compressor.h
+           HuffmanTree.h  BitWriter.h  BitReader.h  Checksum.h  Compressor.h
 src/       matching .cpp files, plus main.cpp
 tests/     test_heap.cpp  test_list.cpp  test_hash.cpp  test_tree.cpp
            test_bits.cpp  roundtrip.sh

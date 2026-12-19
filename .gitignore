@@ -12,3 +12,5 @@ compare_queues
 *.huf
 *.tmp
 tests/tmp_*
+task_1.cpp
+File_Compression_Project_Scope.pdf
