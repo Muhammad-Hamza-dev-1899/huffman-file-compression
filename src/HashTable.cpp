@@ -65,8 +65,9 @@ void HashTable::increment(const string& key) {
         return;
     }
 
-    // We rehash before inserting when adding a new key would push the load
-    // factor strictly above 0.75 (3/4), using integer arithmetic to stay exact.
+    // We check the load factor and resize before inserting a new key so that
+    // bucket chains never exceed 0.75 on average and the new entry lands directly
+    // in its doubled bucket without being linked twice.
     if ((orderedEntries.size() + 1) * 4 > buckets.size() * 3) {
         rehash();
         bucketIndex = getBucketIndex(key);

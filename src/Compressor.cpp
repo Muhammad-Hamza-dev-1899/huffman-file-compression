@@ -167,6 +167,186 @@ void printCompressSummary(uint64_t originalSize, size_t compressedSize, uint8_t 
     cout << left << setw(16) << "Mode" << " : " << formatModeName(mode) << '\n';
 }
 
+vector<SymbolFrequency> countByteFrequencies(const vector<uint8_t>& inputBytes) {
+    // We count each byte using an unsigned char index into a 256-entry array
+    // so byte values 128..255 never become negative indices.
+    uint64_t frequencies[256] = {0};
+    for (size_t i = 0; i < inputBytes.size(); i++) {
+        unsigned char byteValue = static_cast<unsigned char>(inputBytes[i]);
+        frequencies[byteValue]++;
+    }
+
+    // Leaves are created in increasing byte value (0..255) so tie-breaking
+    // order stays deterministic across runs.
+    vector<SymbolFrequency> items;
+    for (int byteValue = 0; byteValue < 256; byteValue++) {
+        if (frequencies[byteValue] > 0) {
+            SymbolFrequency entry;
+            entry.symbol.assign(1, static_cast<char>(byteValue));
+            entry.frequency = frequencies[byteValue];
+            items.push_back(entry);
+        }
+    }
+    return items;
+}
+
+vector<SymbolFrequency> countWordFrequencies(const vector<uint8_t>& inputBytes, HashTable& wordCounts) {
+    size_t pos = 0;
+    while (pos < inputBytes.size()) {
+        string token = nextWordToken(inputBytes, pos);
+        wordCounts.increment(token);
+    }
+
+    vector<SymbolFrequency> items;
+    items.reserve(static_cast<size_t>(wordCounts.size()));
+    for (int i = 0; i < wordCounts.size(); i++) {
+        SymbolFrequency entry;
+        entry.symbol = wordCounts.getKeyAt(i);
+        entry.frequency = wordCounts.getCountAt(i);
+        items.push_back(entry);
+    }
+    return items;
+}
+
+void encodeBytes(const vector<uint8_t>& inputBytes, const HuffmanTree& tree, BitWriter& writer) {
+    for (size_t i = 0; i < inputBytes.size(); i++) {
+        writer.writeBits(tree.getCodeByByte(inputBytes[i]));
+    }
+    writer.flush();
+}
+
+void encodeWords(
+    const vector<uint8_t>& inputBytes,
+    const HashTable& wordCounts,
+    const HuffmanTree& tree,
+    BitWriter& writer
+) {
+    size_t pos = 0;
+    while (pos < inputBytes.size()) {
+        string token = nextWordToken(inputBytes, pos);
+        int order = wordCounts.getOrder(token);
+        writer.writeBits(tree.getCodeByOrder(order));
+    }
+    writer.flush();
+}
+
+struct FileHeader {
+    uint8_t mode;
+    uint64_t originalSize;
+    uint32_t checksum;
+};
+
+FileHeader parseHeader(const vector<uint8_t>& compressedBytes) {
+    if (compressedBytes.size() < HEADER_SIZE) {
+        throw runtime_error(
+            "Damaged file: expected at least " + to_string(HEADER_SIZE) +
+            " header bytes, got " + to_string(compressedBytes.size()) + "."
+        );
+    }
+
+    if (compressedBytes[0] != 'H' || compressedBytes[1] != 'U' ||
+        compressedBytes[2] != 'F' || compressedBytes[3] != 'C') {
+        ostringstream sigHex;
+        sigHex << hex << setfill('0')
+               << setw(2) << static_cast<int>(compressedBytes[0]) << " "
+               << setw(2) << static_cast<int>(compressedBytes[1]) << " "
+               << setw(2) << static_cast<int>(compressedBytes[2]) << " "
+               << setw(2) << static_cast<int>(compressedBytes[3]);
+        throw runtime_error("Invalid file signature (expected HUFC, got bytes: " + sigHex.str() + ").");
+    }
+
+    uint8_t mode = compressedBytes[4];
+    if (mode != MODE_STORED && mode != MODE_BYTE && mode != MODE_WORD) {
+        throw runtime_error("Unknown compression mode: " + to_string(static_cast<int>(mode)) + ".");
+    }
+
+    FileHeader header;
+    header.mode = mode;
+    header.originalSize = 0;
+    for (int i = 0; i < 8; i++) {
+        header.originalSize |= (static_cast<uint64_t>(compressedBytes[5 + i]) << (8 * i));
+    }
+
+    header.checksum = 0;
+    for (int i = 0; i < 4; i++) {
+        header.checksum |= (static_cast<uint32_t>(compressedBytes[13 + i]) << (8 * i));
+    }
+    return header;
+}
+
+void appendSymbolBytes(vector<uint8_t>& outputBytes, const string& symbol, uint64_t originalSize) {
+    if (outputBytes.size() + symbol.size() > originalSize) {
+        throw runtime_error("Damaged file: decoded output exceeds stated original size.");
+    }
+    for (size_t i = 0; i < symbol.size(); i++) {
+        outputBytes.push_back(static_cast<uint8_t>(symbol[i]));
+    }
+}
+
+vector<uint8_t> decodeStoredPayload(const vector<uint8_t>& compressedBytes, uint64_t originalSize) {
+    uint64_t payloadSize = static_cast<uint64_t>(compressedBytes.size() - HEADER_SIZE);
+    if (payloadSize != originalSize) {
+        throw runtime_error(
+            "Damaged stored file: header states " + to_string(originalSize) +
+            " bytes, but payload has " + to_string(payloadSize) + " bytes."
+        );
+    }
+    return vector<uint8_t>(compressedBytes.begin() + HEADER_SIZE, compressedBytes.end());
+}
+
+vector<uint8_t> decodeHuffmanPayload(const vector<uint8_t>& compressedBytes, const FileHeader& header) {
+    if (header.originalSize == 0) {
+        throw runtime_error("Damaged file: compressed mode cannot have original size 0.");
+    }
+
+    vector<uint8_t> payload(compressedBytes.begin() + HEADER_SIZE, compressedBytes.end());
+    BitReader reader(payload);
+
+    HuffmanTree tree;
+    tree.readFromBits(reader, header.mode == MODE_WORD);
+    reader.alignToByte("Huffman tree");
+
+    const HuffmanNode* root = tree.getRoot();
+    if (root == nullptr) {
+        throw runtime_error("Damaged file: decoded Huffman tree is empty.");
+    }
+
+    // We never call outputBytes.reserve(header.originalSize) because a damaged
+    // header could claim an arbitrarily large size and trigger bad_alloc.
+    vector<uint8_t> outputBytes;
+
+    if (root->isLeaf()) {
+        while (outputBytes.size() < header.originalSize) {
+            int bit = reader.readBit();
+            if (bit != 0) {
+                throw runtime_error("Damaged file: unexpected 1 bit in single-symbol code stream.");
+            }
+            appendSymbolBytes(outputBytes, root->symbol, header.originalSize);
+        }
+    } else {
+        while (outputBytes.size() < header.originalSize) {
+            const HuffmanNode* currentNode = root;
+            // Because Huffman codes are prefix-free and only leaves hold symbols,
+            // reaching a leaf always marks the end of one complete codeword.
+            while (!currentNode->isLeaf()) {
+                int bit = reader.readBit();
+                currentNode = (bit == 0) ? currentNode->left : currentNode->right;
+            }
+            appendSymbolBytes(outputBytes, currentNode->symbol, header.originalSize);
+        }
+    }
+
+    reader.alignToByte("compressed data");
+    if (reader.hasMoreBits()) {
+        throw runtime_error(
+            "Damaged file: extra trailing bytes after compressed data (" +
+            to_string(payload.size() - reader.getBytePosition()) + " byte(s) remaining)."
+        );
+    }
+
+    return outputBytes;
+}
+
 }
 
 void Compressor::compressFile(const string& inputPath, const string& outputPath, bool wordMode) {
@@ -190,57 +370,17 @@ void Compressor::compressFile(const string& inputPath, const string& outputPath,
 
     if (wordMode) {
         HashTable wordCounts;
-        size_t pos = 0;
-        while (pos < inputBytes.size()) {
-            string token = nextWordToken(inputBytes, pos);
-            wordCounts.increment(token);
-        }
-
-        vector<SymbolFrequency> items;
-        items.reserve(static_cast<size_t>(wordCounts.size()));
-        for (int i = 0; i < wordCounts.size(); i++) {
-            SymbolFrequency entry;
-            entry.symbol = wordCounts.getKeyAt(i);
-            entry.frequency = wordCounts.getCountAt(i);
-            items.push_back(entry);
-        }
-
+        vector<SymbolFrequency> items = countWordFrequencies(inputBytes, wordCounts);
         tree.buildWithHeap(items);
         tree.writeToBits(treeWriter, true);
         treeWriter.flush();
-
-        pos = 0;
-        while (pos < inputBytes.size()) {
-            string token = nextWordToken(inputBytes, pos);
-            int order = wordCounts.getOrder(token);
-            dataWriter.writeBits(tree.getCodeByOrder(order));
-        }
-        dataWriter.flush();
+        encodeWords(inputBytes, wordCounts, tree, dataWriter);
     } else {
-        uint64_t frequencies[256] = {0};
-        for (size_t i = 0; i < inputBytes.size(); i++) {
-            unsigned char byteValue = static_cast<unsigned char>(inputBytes[i]);
-            frequencies[byteValue]++;
-        }
-
-        vector<SymbolFrequency> items;
-        for (int byteValue = 0; byteValue < 256; byteValue++) {
-            if (frequencies[byteValue] > 0) {
-                SymbolFrequency entry;
-                entry.symbol.assign(1, static_cast<char>(byteValue));
-                entry.frequency = frequencies[byteValue];
-                items.push_back(entry);
-            }
-        }
-
+        vector<SymbolFrequency> items = countByteFrequencies(inputBytes);
         tree.buildWithHeap(items);
         tree.writeToBits(treeWriter, false);
         treeWriter.flush();
-
-        for (size_t i = 0; i < inputBytes.size(); i++) {
-            dataWriter.writeBits(tree.getCodeByByte(inputBytes[i]));
-        }
-        dataWriter.flush();
+        encodeBytes(inputBytes, tree, dataWriter);
     }
 
     const vector<uint8_t>& treeBytes = treeWriter.getBytes();
@@ -269,112 +409,16 @@ void Compressor::decompressFile(const string& inputPath, const string& outputPat
     vector<uint8_t> compressedBytes = readBinaryFile(inputPath);
     rejectSameFile(inputPath, outputPath);
 
-    if (compressedBytes.size() < HEADER_SIZE) {
-        throw runtime_error(
-            "Damaged file: expected at least " + to_string(HEADER_SIZE) +
-            " header bytes, got " + to_string(compressedBytes.size()) + "."
-        );
-    }
-
-    if (compressedBytes[0] != 'H' || compressedBytes[1] != 'U' ||
-        compressedBytes[2] != 'F' || compressedBytes[3] != 'C') {
-        ostringstream sigHex;
-        sigHex << hex << setfill('0')
-               << setw(2) << static_cast<int>(compressedBytes[0]) << " "
-               << setw(2) << static_cast<int>(compressedBytes[1]) << " "
-               << setw(2) << static_cast<int>(compressedBytes[2]) << " "
-               << setw(2) << static_cast<int>(compressedBytes[3]);
-        throw runtime_error("Invalid file signature (expected HUFC, got bytes: " + sigHex.str() + ").");
-    }
-
-    uint8_t mode = compressedBytes[4];
-    if (mode != MODE_STORED && mode != MODE_BYTE && mode != MODE_WORD) {
-        throw runtime_error("Unknown compression mode: " + to_string(static_cast<int>(mode)) + ".");
-    }
-
-    uint64_t originalSize = 0;
-    for (int i = 0; i < 8; i++) {
-        originalSize |= (static_cast<uint64_t>(compressedBytes[5 + i]) << (8 * i));
-    }
-
-    uint32_t expectedChecksum = 0;
-    for (int i = 0; i < 4; i++) {
-        expectedChecksum |= (static_cast<uint32_t>(compressedBytes[13 + i]) << (8 * i));
-    }
-
-    // We never call outputBytes.reserve(originalSize) because a corrupted header
-    // could claim an arbitrarily large size and trigger an immediate bad_alloc.
-    vector<uint8_t> outputBytes;
-
-    if (mode == MODE_STORED) {
-        uint64_t payloadSize = static_cast<uint64_t>(compressedBytes.size() - HEADER_SIZE);
-        if (payloadSize != originalSize) {
-            throw runtime_error(
-                "Damaged stored file: header states " + to_string(originalSize) +
-                " bytes, but payload has " + to_string(payloadSize) + " bytes."
-            );
-        }
-        outputBytes.insert(outputBytes.end(), compressedBytes.begin() + HEADER_SIZE, compressedBytes.end());
-    } else {
-        if (originalSize == 0) {
-            throw runtime_error("Damaged file: compressed mode cannot have original size 0.");
-        }
-
-        vector<uint8_t> payload(compressedBytes.begin() + HEADER_SIZE, compressedBytes.end());
-        BitReader reader(payload);
-
-        HuffmanTree tree;
-        tree.readFromBits(reader, mode == MODE_WORD);
-        reader.alignToByte("Huffman tree");
-
-        const HuffmanNode* root = tree.getRoot();
-        if (root == nullptr) {
-            throw runtime_error("Damaged file: decoded Huffman tree is empty.");
-        }
-
-        if (root->isLeaf()) {
-            while (outputBytes.size() < originalSize) {
-                int bit = reader.readBit();
-                if (bit != 0) {
-                    throw runtime_error("Damaged file: unexpected 1 bit in single-symbol code stream.");
-                }
-                if (outputBytes.size() + root->symbol.size() > originalSize) {
-                    throw runtime_error("Damaged file: decoded output exceeds stated original size.");
-                }
-                for (size_t i = 0; i < root->symbol.size(); i++) {
-                    outputBytes.push_back(static_cast<uint8_t>(root->symbol[i]));
-                }
-            }
-        } else {
-            while (outputBytes.size() < originalSize) {
-                const HuffmanNode* currentNode = root;
-                while (!currentNode->isLeaf()) {
-                    int bit = reader.readBit();
-                    currentNode = (bit == 0) ? currentNode->left : currentNode->right;
-                }
-                if (outputBytes.size() + currentNode->symbol.size() > originalSize) {
-                    throw runtime_error("Damaged file: decoded output exceeds stated original size.");
-                }
-                for (size_t i = 0; i < currentNode->symbol.size(); i++) {
-                    outputBytes.push_back(static_cast<uint8_t>(currentNode->symbol[i]));
-                }
-            }
-        }
-
-        reader.alignToByte("compressed data");
-        if (reader.hasMoreBits()) {
-            throw runtime_error(
-                "Damaged file: extra trailing bytes after compressed data (" +
-                to_string(payload.size() - reader.getBytePosition()) + " byte(s) remaining)."
-            );
-        }
-    }
+    FileHeader header = parseHeader(compressedBytes);
+    vector<uint8_t> outputBytes = (header.mode == MODE_STORED)
+        ? decodeStoredPayload(compressedBytes, header.originalSize)
+        : decodeHuffmanPayload(compressedBytes, header);
 
     uint32_t actualChecksum = computeCrc32(outputBytes);
-    if (actualChecksum != expectedChecksum) {
+    if (actualChecksum != header.checksum) {
         ostringstream err;
         err << "Damaged file: CRC-32 checksum mismatch (expected 0x"
-            << hex << setw(8) << setfill('0') << expectedChecksum
+            << hex << setw(8) << setfill('0') << header.checksum
             << ", got 0x" << setw(8) << setfill('0') << actualChecksum << ").";
         throw runtime_error(err.str());
     }
@@ -385,7 +429,7 @@ void Compressor::decompressFile(const string& inputPath, const string& outputPat
 
     cout << left << setw(16) << "Compressed size" << " : " << compressedBytes.size() << " bytes\n";
     cout << left << setw(16) << "Original size" << " : " << outputBytes.size() << " bytes\n";
-    cout << left << setw(16) << "Mode" << " : " << formatModeName(mode) << '\n';
+    cout << left << setw(16) << "Mode" << " : " << formatModeName(header.mode) << '\n';
 }
 
 void Compressor::showFile(const string& inputPath) {
@@ -397,25 +441,7 @@ void Compressor::showFile(const string& inputPath) {
         return;
     }
 
-    // We count each byte using an unsigned char index into a 256-entry array
-    // so byte values 128..255 never become negative indices.
-    uint64_t frequencies[256] = {0};
-    for (size_t i = 0; i < inputBytes.size(); i++) {
-        unsigned char byteValue = static_cast<unsigned char>(inputBytes[i]);
-        frequencies[byteValue]++;
-    }
-
-    // Leaves are created in increasing byte value (0..255) so tie-breaking
-    // order stays deterministic across runs.
-    vector<SymbolFrequency> items;
-    for (int byteValue = 0; byteValue < 256; byteValue++) {
-        if (frequencies[byteValue] > 0) {
-            SymbolFrequency entry;
-            entry.symbol.assign(1, static_cast<char>(byteValue));
-            entry.frequency = frequencies[byteValue];
-            items.push_back(entry);
-        }
-    }
+    vector<SymbolFrequency> items = countByteFrequencies(inputBytes);
 
     HuffmanTree tree;
     vector<MergeRecord> merges;

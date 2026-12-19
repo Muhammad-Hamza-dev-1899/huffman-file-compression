@@ -145,7 +145,10 @@ uint64_t HuffmanTree::buildWithHeap(const vector<SymbolFrequency>& items, vector
             }
         }
 
-        // Now we merge the two smallest nodes until only one root node remains.
+        // We take the two smallest nodes from the heap because they belong at the
+        // deepest unused level of the tree, giving rare symbols the longest codes.
+        // The first extracted node becomes the left child (bit 0) and the second
+        // becomes the right child (bit 1) so ties stay deterministic across runs.
         while (heap.size() > 1) {
             HuffmanNode* leftChild = heap.extractMin();
             HuffmanNode* rightChild = nullptr;
