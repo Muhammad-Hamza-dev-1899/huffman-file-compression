@@ -4,14 +4,14 @@ CXXFLAGS = -std=c++17 -Wall -Wextra -O2
 
 BUILD_DIR = build
 
-NODE_OBJ = $(BUILD_DIR)/HuffmanNode.o
-HEAP_OBJ = $(BUILD_DIR)/MinHeap.o
+CORE_OBJS = $(BUILD_DIR)/HuffmanNode.o $(BUILD_DIR)/MinHeap.o $(BUILD_DIR)/HuffmanTree.o
+CLI_OBJS = $(CORE_OBJS) $(BUILD_DIR)/Compressor.o $(BUILD_DIR)/main.o
 
-TEST_BINS = test_heap
+TEST_BINS = test_heap test_tree
 
 .PHONY: all test bench clean
 
-all: $(NODE_OBJ) $(HEAP_OBJ)
+all: huff
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
@@ -22,11 +22,27 @@ $(BUILD_DIR)/HuffmanNode.o: src/HuffmanNode.cpp include/HuffmanNode.h | $(BUILD_
 $(BUILD_DIR)/MinHeap.o: src/MinHeap.cpp include/MinHeap.h include/HuffmanNode.h | $(BUILD_DIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
-test_heap: tests/test_heap.cpp $(NODE_OBJ) $(HEAP_OBJ)
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< $(NODE_OBJ) $(HEAP_OBJ) -o $@
+$(BUILD_DIR)/HuffmanTree.o: src/HuffmanTree.cpp include/HuffmanTree.h include/MinHeap.h include/HuffmanNode.h | $(BUILD_DIR)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/Compressor.o: src/Compressor.cpp include/Compressor.h include/HuffmanTree.h include/HuffmanNode.h | $(BUILD_DIR)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/main.o: src/main.cpp include/Compressor.h | $(BUILD_DIR)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
+
+huff: $(CLI_OBJS)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(CLI_OBJS) -o $@
+
+test_heap: tests/test_heap.cpp $(BUILD_DIR)/HuffmanNode.o $(BUILD_DIR)/MinHeap.o
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< $(BUILD_DIR)/HuffmanNode.o $(BUILD_DIR)/MinHeap.o -o $@
+
+test_tree: tests/test_tree.cpp $(CORE_OBJS)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< $(CORE_OBJS) -o $@
 
 test: $(TEST_BINS)
 	./test_heap
+	./test_tree
 
 bench:
 	@echo "Benchmark not built yet."
