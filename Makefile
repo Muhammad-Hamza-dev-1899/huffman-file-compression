@@ -5,7 +5,7 @@ CXXFLAGS = -std=c++17 -Wall -Wextra -O2
 BUILD_DIR = build
 
 CORE_OBJS = $(BUILD_DIR)/HuffmanNode.o $(BUILD_DIR)/MinHeap.o $(BUILD_DIR)/SortedList.o $(BUILD_DIR)/HashTable.o $(BUILD_DIR)/BitWriter.o $(BUILD_DIR)/BitReader.o $(BUILD_DIR)/HuffmanTree.o
-CLI_OBJS = $(CORE_OBJS) $(BUILD_DIR)/Compressor.o $(BUILD_DIR)/main.o
+CLI_OBJS = $(CORE_OBJS) $(BUILD_DIR)/Checksum.o $(BUILD_DIR)/Compressor.o $(BUILD_DIR)/main.o
 
 TEST_BINS = test_heap test_list test_hash test_tree test_bits
 
@@ -37,7 +37,10 @@ $(BUILD_DIR)/BitReader.o: src/BitReader.cpp include/BitReader.h | $(BUILD_DIR)
 $(BUILD_DIR)/HuffmanTree.o: src/HuffmanTree.cpp include/HuffmanTree.h include/MinHeap.h include/SortedList.h include/HashTable.h include/HuffmanNode.h include/BitWriter.h include/BitReader.h | $(BUILD_DIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/Compressor.o: src/Compressor.cpp include/Compressor.h include/HuffmanTree.h include/HashTable.h include/HuffmanNode.h include/BitWriter.h include/BitReader.h | $(BUILD_DIR)
+$(BUILD_DIR)/Checksum.o: src/Checksum.cpp include/Checksum.h | $(BUILD_DIR)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/Compressor.o: src/Compressor.cpp include/Compressor.h include/Checksum.h include/HuffmanTree.h include/HashTable.h include/HuffmanNode.h include/BitWriter.h include/BitReader.h | $(BUILD_DIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/main.o: src/main.cpp include/Compressor.h | $(BUILD_DIR)
@@ -58,8 +61,8 @@ test_hash: tests/test_hash.cpp $(BUILD_DIR)/HashTable.o
 test_tree: tests/test_tree.cpp $(CORE_OBJS)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< $(CORE_OBJS) -o $@
 
-test_bits: tests/test_bits.cpp $(BUILD_DIR)/BitWriter.o $(BUILD_DIR)/BitReader.o
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< $(BUILD_DIR)/BitWriter.o $(BUILD_DIR)/BitReader.o -o $@
+test_bits: tests/test_bits.cpp $(BUILD_DIR)/BitWriter.o $(BUILD_DIR)/BitReader.o $(BUILD_DIR)/Checksum.o
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< $(BUILD_DIR)/BitWriter.o $(BUILD_DIR)/BitReader.o $(BUILD_DIR)/Checksum.o -o $@
 
 compare_queues: bench/compare_queues.cpp $(CORE_OBJS)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< $(CORE_OBJS) -o $@

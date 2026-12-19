@@ -1,6 +1,7 @@
 #include "Compressor.h"
 #include "BitReader.h"
 #include "BitWriter.h"
+#include "Checksum.h"
 #include "HashTable.h"
 #include "HuffmanTree.h"
 #include <cstdint>
@@ -19,7 +20,7 @@ namespace {
 const uint8_t MODE_STORED = 0;
 const uint8_t MODE_BYTE = 1;
 const uint8_t MODE_WORD = 2;
-const size_t HEADER_SIZE = 13;
+const size_t HEADER_SIZE = 17;
 
 void rejectSameFile(const string& inputPath, const string& outputPath) {
     if (inputPath == outputPath) {
@@ -92,7 +93,7 @@ void writeBinaryFile(const string& filePath, const vector<uint8_t>& bytes) {
     }
 }
 
-vector<uint8_t> buildHeader(uint8_t mode, uint64_t originalSize) {
+vector<uint8_t> buildHeader(uint8_t mode, uint64_t originalSize, uint32_t checksum) {
     vector<uint8_t> header;
     header.reserve(HEADER_SIZE);
     header.push_back('H');
@@ -101,10 +102,14 @@ vector<uint8_t> buildHeader(uint8_t mode, uint64_t originalSize) {
     header.push_back('C');
     header.push_back(mode);
 
-    // We write the 64-bit original size byte by byte in little-endian order so
-    // the file format stays independent of host endianness.
+    // We write the 64-bit original size and 32-bit CRC-32 byte by byte in
+    // little-endian order so the file format stays independent of host endianness.
     for (int i = 0; i < 8; i++) {
         uint8_t byteValue = static_cast<uint8_t>((originalSize >> (8 * i)) & 0xFFu);
+        header.push_back(byteValue);
+    }
+    for (int i = 0; i < 4; i++) {
+        uint8_t byteValue = static_cast<uint8_t>((checksum >> (8 * i)) & 0xFFu);
         header.push_back(byteValue);
     }
     return header;
@@ -169,10 +174,11 @@ void Compressor::compressFile(const string& inputPath, const string& outputPath,
     rejectSameFile(inputPath, outputPath);
 
     uint64_t originalSize = static_cast<uint64_t>(inputBytes.size());
+    uint32_t checksum = computeCrc32(inputBytes);
     size_t storedTotalSize = HEADER_SIZE + inputBytes.size();
 
     if (inputBytes.empty()) {
-        vector<uint8_t> outputBytes = buildHeader(MODE_STORED, 0);
+        vector<uint8_t> outputBytes = buildHeader(MODE_STORED, 0, checksum);
         writeBinaryFile(outputPath, outputBytes);
         printCompressSummary(originalSize, outputBytes.size(), MODE_STORED);
         return;
@@ -242,9 +248,9 @@ void Compressor::compressFile(const string& inputPath, const string& outputPath,
     size_t huffmanTotalSize = HEADER_SIZE + treeBytes.size() + dataBytes.size();
 
     // If Huffman coding does not produce a strictly smaller file than storing
-    // the raw bytes after the 13-byte header, we fall back to mode 0.
+    // the raw bytes after the 17-byte header, we fall back to mode 0.
     if (huffmanTotalSize >= storedTotalSize) {
-        vector<uint8_t> outputBytes = buildHeader(MODE_STORED, originalSize);
+        vector<uint8_t> outputBytes = buildHeader(MODE_STORED, originalSize, checksum);
         outputBytes.insert(outputBytes.end(), inputBytes.begin(), inputBytes.end());
         writeBinaryFile(outputPath, outputBytes);
         printCompressSummary(originalSize, outputBytes.size(), MODE_STORED);
@@ -252,7 +258,7 @@ void Compressor::compressFile(const string& inputPath, const string& outputPath,
     }
 
     uint8_t activeMode = wordMode ? MODE_WORD : MODE_BYTE;
-    vector<uint8_t> outputBytes = buildHeader(activeMode, originalSize);
+    vector<uint8_t> outputBytes = buildHeader(activeMode, originalSize, checksum);
     outputBytes.insert(outputBytes.end(), treeBytes.begin(), treeBytes.end());
     outputBytes.insert(outputBytes.end(), dataBytes.begin(), dataBytes.end());
     writeBinaryFile(outputPath, outputBytes);
@@ -289,6 +295,11 @@ void Compressor::decompressFile(const string& inputPath, const string& outputPat
     uint64_t originalSize = 0;
     for (int i = 0; i < 8; i++) {
         originalSize |= (static_cast<uint64_t>(compressedBytes[5 + i]) << (8 * i));
+    }
+
+    uint32_t expectedChecksum = 0;
+    for (int i = 0; i < 4; i++) {
+        expectedChecksum |= (static_cast<uint32_t>(compressedBytes[13 + i]) << (8 * i));
     }
 
     // We never call outputBytes.reserve(originalSize) because a corrupted header
@@ -351,7 +362,17 @@ void Compressor::decompressFile(const string& inputPath, const string& outputPat
         }
     }
 
-    // All decoding succeeded in memory, so only now do we open and write the output file.
+    uint32_t actualChecksum = computeCrc32(outputBytes);
+    if (actualChecksum != expectedChecksum) {
+        ostringstream err;
+        err << "Damaged file: CRC-32 checksum mismatch (expected 0x"
+            << hex << setw(8) << setfill('0') << expectedChecksum
+            << ", got 0x" << setw(8) << setfill('0') << actualChecksum << ").";
+        throw runtime_error(err.str());
+    }
+
+    // All decoding and checksum validation succeeded in memory, so only now do we
+    // open and write the output file.
     writeBinaryFile(outputPath, outputBytes);
 
     cout << left << setw(16) << "Compressed size" << " : " << compressedBytes.size() << " bytes\n";

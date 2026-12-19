@@ -52,23 +52,23 @@ check_roundtrip() {
 echo "=== Byte and Word Mode Expected Sizes and Round-Trips ==="
 
 : > "$TMP_DIR/empty.bin"
-check_roundtrip "empty" "$TMP_DIR/empty.bin" 13 13
+check_roundtrip "empty" "$TMP_DIR/empty.bin" 17 17
 grep -q "Ratio *: n/a" "$TMP_DIR/empty_byte.log"
 grep -q "Ratio *: n/a" "$TMP_DIR/empty_word.log"
 
 printf 'a' > "$TMP_DIR/one_a.bin"
-check_roundtrip "one_a" "$TMP_DIR/one_a.bin" 14 14
+check_roundtrip "one_a" "$TMP_DIR/one_a.bin" 18 18
 
 python3 -c "import sys; sys.stdout.buffer.write(b'a' * 1000)" > "$TMP_DIR/a1000.bin"
-check_roundtrip "a1000" "$TMP_DIR/a1000.bin" 140 507
+check_roundtrip "a1000" "$TMP_DIR/a1000.bin" 144 511
 
 python3 -c "import sys; sys.stdout.buffer.write(bytes(range(256)))" > "$TMP_DIR/all256.bin"
-check_roundtrip "all256" "$TMP_DIR/all256.bin" 269 269
+check_roundtrip "all256" "$TMP_DIR/all256.bin" 273 273
 
 printf 'abracadabra' > "$TMP_DIR/abra.bin"
-check_roundtrip "abra" "$TMP_DIR/abra.bin" 23 24
+check_roundtrip "abra" "$TMP_DIR/abra.bin" 27 28
 abra_hex=$(od -An -tx1 -v "$TMP_DIR/abra_byte.huf" | tr -s ' \n' ' ' | sed 's/^ //;s/ $//')
-expected_abra_hex="48 55 46 43 01 0b 00 00 00 00 00 00 00 58 4b 1d 91 62 b9 00 6e 8a dc"
+expected_abra_hex="48 55 46 43 01 0b 00 00 00 00 00 00 00 b7 f9 ea 17 58 4b 1d 91 62 b9 00 6e 8a dc"
 if [ "$abra_hex" != "$expected_abra_hex" ]; then
     echo "FAIL: abracadabra hex mismatch" >&2
     echo "Expected: $expected_abra_hex" >&2
@@ -77,10 +77,10 @@ if [ "$abra_hex" != "$expected_abra_hex" ]; then
 fi
 
 python3 -c "import sys; sys.stdout.buffer.write(b'the cat ' * 500)" > "$TMP_DIR/thecat.bin"
-check_roundtrip "thecat" "$TMP_DIR/thecat.bin" 1271 399
+check_roundtrip "thecat" "$TMP_DIR/thecat.bin" 1275 403
 
 python3 -c "import sys; sys.stdout.buffer.write(b'x' * 600 + b' ')" > "$TMP_DIR/x600.bin"
-check_roundtrip "x600" "$TMP_DIR/x600.bin" 92 364
+check_roundtrip "x600" "$TMP_DIR/x600.bin" 96 368
 
 python3 -c "import sys, random; r = random.Random(12345); sys.stdout.buffer.write(bytes(r.randrange(256) for _ in range(100000)))" > "$TMP_DIR/random100k.bin"
 check_roundtrip "random100k" "$TMP_DIR/random100k.bin"
@@ -117,7 +117,7 @@ expect_fail() {
 }
 
 # Wrong signature
-printf 'BAD!\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00' > "$TMP_DIR/bad_sig.huf"
+printf 'BAD!\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00' > "$TMP_DIR/bad_sig.huf"
 expect_fail "wrong signature" "$HUFF" decompress "$TMP_DIR/bad_sig.huf" "$TMP_DIR/should_not_exist.out"
 if [ -e "$TMP_DIR/should_not_exist.out" ]; then
     echo "FAIL: output file created on failed decompress" >&2
@@ -125,7 +125,7 @@ if [ -e "$TMP_DIR/should_not_exist.out" ]; then
 fi
 
 # Unknown mode
-printf 'HUFC\x09\x01\x00\x00\x00\x00\x00\x00\x00\x00' > "$TMP_DIR/bad_mode.huf"
+printf 'HUFC\x09\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00' > "$TMP_DIR/bad_mode.huf"
 expect_fail "unknown mode" "$HUFF" decompress "$TMP_DIR/bad_mode.huf" "$TMP_DIR/should_not_exist2.out"
 if [ -e "$TMP_DIR/should_not_exist2.out" ]; then
     echo "FAIL: output file created on unknown mode" >&2
@@ -133,22 +133,22 @@ if [ -e "$TMP_DIR/should_not_exist2.out" ]; then
 fi
 
 # Huge claimed original size (must fail cleanly without allocating claimed size)
-printf 'HUFC\x01\xff\xff\xff\xff\xff\xff\xff\xff\x80' > "$TMP_DIR/huge_size.huf"
+printf 'HUFC\x01\xff\xff\xff\xff\xff\xff\xff\xff\x00\x00\x00\x00\x80' > "$TMP_DIR/huge_size.huf"
 expect_fail "huge claimed size" "$HUFF" decompress "$TMP_DIR/huge_size.huf" "$TMP_DIR/should_not_exist3.out"
 
 # Mode 0 with mismatched payload length
-printf 'HUFC\x00\x05\x00\x00\x00\x00\x00\x00\x00abc' > "$TMP_DIR/bad_mode0.huf"
+printf 'HUFC\x00\x05\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00abc' > "$TMP_DIR/bad_mode0.huf"
 expect_fail "mode 0 length mismatch" "$HUFF" decompress "$TMP_DIR/bad_mode0.huf" "$TMP_DIR/should_not_exist4.out"
 
 # Zero-length symbol in word mode: tree starts with leaf bit 1 followed by length 0x00 -> 0x80 0x00
-printf 'HUFC\x02\x01\x00\x00\x00\x00\x00\x00\x00\x80\x00' > "$TMP_DIR/zero_word.huf"
+printf 'HUFC\x02\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80\x00' > "$TMP_DIR/zero_word.huf"
 expect_fail "zero-length symbol in word tree" "$HUFF" decompress "$TMP_DIR/zero_word.huf" "$TMP_DIR/should_not_exist5.out"
 
 # Word symbol longer than claimed original size (claims 2 bytes, single-symbol leaf is "abcd")
 python3 -c '
-import sys
-# Header: HUFC mode=2 size=2
-hdr = b"HUFC\x02\x02\x00\x00\x00\x00\x00\x00\x00"
+import struct, sys, zlib
+# Header: HUFC mode=2 size=2 crc=crc32(b"ab")
+hdr = b"HUFC\x02\x02\x00\x00\x00\x00\x00\x00\x00" + struct.pack("<I", zlib.crc32(b"ab") & 0xFFFFFFFF)
 # Tree: 1 (leaf) + 8-bit len (4) + "abcd" -> pack bits MSB first
 bits = "1" + format(4, "08b") + "".join(format(b, "08b") for b in b"abcd")
 while len(bits) % 8 != 0:
@@ -192,6 +192,6 @@ fi
 expect_fail "same file" "$HUFF" compress "$TMP_DIR/abra.bin" "$TMP_DIR/abra.bin"
 expect_fail "same canonical file" "$HUFF" compress "$TMP_DIR/abra.bin" "$TMP_DIR/./abra.bin"
 expect_fail "directory input" "$HUFF" show "$TMP_DIR"
-grep -q "Ratio *: 209.09%" "$TMP_DIR/abra_byte.log"
+grep -q "Ratio *: 245.45%" "$TMP_DIR/abra_byte.log"
 
 echo "Status          : all roundtrip and error tests passed"

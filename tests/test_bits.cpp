@@ -6,6 +6,7 @@
 #include <vector>
 #include "BitReader.h"
 #include "BitWriter.h"
+#include "Checksum.h"
 
 using namespace std;
 
@@ -120,9 +121,31 @@ void testReadPastEndAndInvalidBitThrows() {
     cout << "Status          : passed\n\n";
 }
 
+void testCrc32Values() {
+    cout << "=== CRC-32 Check Values ===\n";
+    vector<uint8_t> empty;
+    assert(computeCrc32(empty) == 0U);
+
+    string digits = "123456789";
+    vector<uint8_t> digitBytes(digits.begin(), digits.end());
+    uint32_t crcDigits = computeCrc32(digitBytes);
+    assert(crcDigits == 0xCBF43926U);
+
+    string abra = "abracadabra";
+    vector<uint8_t> abraBytes(abra.begin(), abra.end());
+    uint32_t crcAbra = computeCrc32(abraBytes);
+    assert(crcAbra == 0x17EAF9B7U);
+
+    cout << "CRC empty       : 0\n";
+    cout << "CRC 123456789   : 0x" << hex << uppercase << crcDigits << dec << '\n';
+    cout << "CRC abracadabra : 0x" << hex << uppercase << crcAbra << dec << '\n';
+    cout << "Status          : passed\n\n";
+}
+
 int main() {
     testBitPackingAndZeroPadding();
     testUnalignedBytesAndAlignment();
     testReadPastEndAndInvalidBitThrows();
+    testCrc32Values();
     return 0;
 }
