@@ -1,6 +1,7 @@
 #include "HuffmanTree.h"
 #include "BitReader.h"
 #include "BitWriter.h"
+#include "HashTable.h"
 #include "MinHeap.h"
 #include "SortedList.h"
 #include <iomanip>
@@ -280,6 +281,7 @@ HuffmanNode* HuffmanTree::readNodeFromBits(
     int depth,
     int& nextInternalOrder,
     bool seenBytes[256],
+    HashTable& seenWordSymbols,
     int& totalLeaves
 ) {
     // A valid Huffman tree on any 64-bit input size cannot exceed Fibonacci depth 92;
@@ -301,6 +303,10 @@ HuffmanNode* HuffmanTree::readNodeFromBits(
             for (int i = 0; i < static_cast<int>(symbolLength); i++) {
                 symbol[i] = static_cast<char>(reader.readByte());
             }
+            if (seenWordSymbols.contains(symbol)) {
+                throw runtime_error("Damaged file: duplicate symbol in word-mode Huffman tree.");
+            }
+            seenWordSymbols.increment(symbol);
         } else {
             uint8_t byteValue = reader.readByte();
             if (seenBytes[byteValue]) {
@@ -315,10 +321,10 @@ HuffmanNode* HuffmanTree::readNodeFromBits(
         return new HuffmanNode(symbol, 0, leafOrder);
     }
 
-    HuffmanNode* leftChild = readNodeFromBits(reader, wordMode, depth + 1, nextInternalOrder, seenBytes, totalLeaves);
+    HuffmanNode* leftChild = readNodeFromBits(reader, wordMode, depth + 1, nextInternalOrder, seenBytes, seenWordSymbols, totalLeaves);
     HuffmanNode* rightChild = nullptr;
     try {
-        rightChild = readNodeFromBits(reader, wordMode, depth + 1, nextInternalOrder, seenBytes, totalLeaves);
+        rightChild = readNodeFromBits(reader, wordMode, depth + 1, nextInternalOrder, seenBytes, seenWordSymbols, totalLeaves);
     } catch (...) {
         destroySubtree(leftChild);
         throw;
@@ -333,14 +339,12 @@ void HuffmanTree::readFromBits(BitReader& reader, bool wordMode) {
     clear();
 
     bool seenBytes[256] = {false};
+    HashTable seenWordSymbols;
     int totalLeaves = 0;
     int nextInternalOrder = 0;
 
-    root = readNodeFromBits(reader, wordMode, 0, nextInternalOrder, seenBytes, totalLeaves);
-    leafCount = totalLeaves;
-    codesByOrder.assign(leafCount, "");
-    byteCodes.assign(256, "");
-    buildCodeTable(root, "");
+    root = readNodeFromBits(reader, wordMode, 0, nextInternalOrder, seenBytes, seenWordSymbols, totalLeaves);
+    finalizeTree(totalLeaves);
 }
 
 string HuffmanTree::formatSymbol(const string& symbol) {

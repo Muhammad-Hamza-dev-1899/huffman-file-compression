@@ -198,6 +198,31 @@ void testTreeSerializationRoundTrip() {
     assert(threwTruncated);
     assert(badTree.isEmpty());
 
+    // Verify duplicate word symbol throws cleanly.
+    BitWriter dupWordWriter;
+    dupWordWriter.writeBit(0); // root internal
+    dupWordWriter.writeBit(1);
+    dupWordWriter.writeByte(2);
+    dupWordWriter.writeByte('h');
+    dupWordWriter.writeByte('i');
+    dupWordWriter.writeBit(1);
+    dupWordWriter.writeByte(2);
+    dupWordWriter.writeByte('h');
+    dupWordWriter.writeByte('i');
+    dupWordWriter.flush();
+
+    BitReader dupReader(dupWordWriter.getBytes());
+    HuffmanTree dupTree;
+    bool threwDupWord = false;
+    try {
+        dupTree.readFromBits(dupReader, true);
+    } catch (const exception& e) {
+        threwDupWord = true;
+        cout << "Dup word error  : " << e.what() << '\n';
+    }
+    assert(threwDupWord);
+    assert(dupTree.isEmpty());
+
     cout << "Serialized bytes: 7 (exact hex match)\n";
     cout << "Status          : passed\n\n";
 }

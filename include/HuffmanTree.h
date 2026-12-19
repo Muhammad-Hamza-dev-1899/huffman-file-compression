@@ -9,6 +9,7 @@
 
 class BitReader;
 class BitWriter;
+class HashTable;
 
 struct SymbolFrequency {
     std::string symbol;
@@ -45,7 +46,15 @@ private:
     void buildCodeTable(const HuffmanNode* node, const std::string& currentCode);
     void printSubtreeSideways(const HuffmanNode* node, std::ostream& out, int depth, const std::string& branchTag) const;
     void writeNodeToBits(const HuffmanNode* node, BitWriter& writer, bool wordMode) const;
-    HuffmanNode* readNodeFromBits(BitReader& reader, bool wordMode, int depth, int& nextInternalOrder, bool seenBytes[256], int& totalLeaves);
+    HuffmanNode* readNodeFromBits(
+        BitReader& reader,
+        bool wordMode,
+        int depth,
+        int& nextInternalOrder,
+        bool seenBytes[256],
+        HashTable& seenWordSymbols,
+        int& totalLeaves
+    );
 
 public:
     HuffmanTree();
