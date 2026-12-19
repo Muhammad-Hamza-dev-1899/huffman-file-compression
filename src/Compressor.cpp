@@ -1,6 +1,7 @@
 #include "Compressor.h"
 #include "BitReader.h"
 #include "BitWriter.h"
+#include "HashTable.h"
 #include "HuffmanTree.h"
 #include <cstdint>
 #include <filesystem>
@@ -122,6 +123,33 @@ string formatModeName(uint8_t mode) {
     return "unknown (" + to_string(static_cast<int>(mode)) + ")";
 }
 
+bool isAsciiLetter(uint8_t byteValue) {
+    return (byteValue >= 'A' && byteValue <= 'Z') || (byteValue >= 'a' && byteValue <= 'z');
+}
+
+string nextWordToken(const vector<uint8_t>& data, size_t& pos) {
+    if (!isAsciiLetter(data[pos])) {
+        string token(1, static_cast<char>(data[pos]));
+        pos++;
+        return token;
+    }
+
+    size_t start = pos;
+    // Word-mode symbol lengths are stored in a single unsigned byte, so runs of
+    // ASCII letters longer than 255 bytes are split into chunks of at most 255.
+    size_t maxEnd = start + 255;
+    if (maxEnd > data.size()) {
+        maxEnd = data.size();
+    }
+    while (pos < maxEnd && isAsciiLetter(data[pos])) {
+        pos++;
+    }
+    return string(
+        data.begin() + static_cast<ptrdiff_t>(start),
+        data.begin() + static_cast<ptrdiff_t>(pos)
+    );
+}
+
 void printCompressSummary(uint64_t originalSize, size_t compressedSize, uint8_t mode) {
     cout << left << setw(16) << "Original size" << " : " << originalSize << " bytes\n";
     cout << left << setw(16) << "Compressed size" << " : " << compressedSize << " bytes\n";
@@ -136,7 +164,7 @@ void printCompressSummary(uint64_t originalSize, size_t compressedSize, uint8_t 
 
 }
 
-void Compressor::compressFile(const string& inputPath, const string& outputPath) {
+void Compressor::compressFile(const string& inputPath, const string& outputPath, bool wordMode) {
     vector<uint8_t> inputBytes = readBinaryFile(inputPath);
     rejectSameFile(inputPath, outputPath);
 
@@ -150,34 +178,64 @@ void Compressor::compressFile(const string& inputPath, const string& outputPath)
         return;
     }
 
-    uint64_t frequencies[256] = {0};
-    for (size_t i = 0; i < inputBytes.size(); i++) {
-        unsigned char byteValue = static_cast<unsigned char>(inputBytes[i]);
-        frequencies[byteValue]++;
-    }
+    HuffmanTree tree;
+    BitWriter treeWriter;
+    BitWriter dataWriter;
 
-    vector<SymbolFrequency> items;
-    for (int byteValue = 0; byteValue < 256; byteValue++) {
-        if (frequencies[byteValue] > 0) {
+    if (wordMode) {
+        HashTable wordCounts;
+        size_t pos = 0;
+        while (pos < inputBytes.size()) {
+            string token = nextWordToken(inputBytes, pos);
+            wordCounts.increment(token);
+        }
+
+        vector<SymbolFrequency> items;
+        items.reserve(static_cast<size_t>(wordCounts.size()));
+        for (int i = 0; i < wordCounts.size(); i++) {
             SymbolFrequency entry;
-            entry.symbol.assign(1, static_cast<char>(byteValue));
-            entry.frequency = frequencies[byteValue];
+            entry.symbol = wordCounts.getKeyAt(i);
+            entry.frequency = wordCounts.getCountAt(i);
             items.push_back(entry);
         }
+
+        tree.buildWithHeap(items);
+        tree.writeToBits(treeWriter, true);
+        treeWriter.flush();
+
+        pos = 0;
+        while (pos < inputBytes.size()) {
+            string token = nextWordToken(inputBytes, pos);
+            int order = wordCounts.getOrder(token);
+            dataWriter.writeBits(tree.getCodeByOrder(order));
+        }
+        dataWriter.flush();
+    } else {
+        uint64_t frequencies[256] = {0};
+        for (size_t i = 0; i < inputBytes.size(); i++) {
+            unsigned char byteValue = static_cast<unsigned char>(inputBytes[i]);
+            frequencies[byteValue]++;
+        }
+
+        vector<SymbolFrequency> items;
+        for (int byteValue = 0; byteValue < 256; byteValue++) {
+            if (frequencies[byteValue] > 0) {
+                SymbolFrequency entry;
+                entry.symbol.assign(1, static_cast<char>(byteValue));
+                entry.frequency = frequencies[byteValue];
+                items.push_back(entry);
+            }
+        }
+
+        tree.buildWithHeap(items);
+        tree.writeToBits(treeWriter, false);
+        treeWriter.flush();
+
+        for (size_t i = 0; i < inputBytes.size(); i++) {
+            dataWriter.writeBits(tree.getCodeByByte(inputBytes[i]));
+        }
+        dataWriter.flush();
     }
-
-    HuffmanTree tree;
-    tree.buildWithHeap(items);
-
-    BitWriter treeWriter;
-    tree.writeToBits(treeWriter, false);
-    treeWriter.flush();
-
-    BitWriter dataWriter;
-    for (size_t i = 0; i < inputBytes.size(); i++) {
-        dataWriter.writeBits(tree.getCodeByByte(inputBytes[i]));
-    }
-    dataWriter.flush();
 
     const vector<uint8_t>& treeBytes = treeWriter.getBytes();
     const vector<uint8_t>& dataBytes = dataWriter.getBytes();
@@ -193,11 +251,12 @@ void Compressor::compressFile(const string& inputPath, const string& outputPath)
         return;
     }
 
-    vector<uint8_t> outputBytes = buildHeader(MODE_BYTE, originalSize);
+    uint8_t activeMode = wordMode ? MODE_WORD : MODE_BYTE;
+    vector<uint8_t> outputBytes = buildHeader(activeMode, originalSize);
     outputBytes.insert(outputBytes.end(), treeBytes.begin(), treeBytes.end());
     outputBytes.insert(outputBytes.end(), dataBytes.begin(), dataBytes.end());
     writeBinaryFile(outputPath, outputBytes);
-    printCompressSummary(originalSize, outputBytes.size(), MODE_BYTE);
+    printCompressSummary(originalSize, outputBytes.size(), activeMode);
 }
 
 void Compressor::decompressFile(const string& inputPath, const string& outputPath) {

@@ -20,35 +20,46 @@ check_roundtrip() {
     local name="$1"
     local input="$2"
     local expected_byte_size="${3:-}"
-    local compressed="$TMP_DIR/${name}.huf"
-    local restored="$TMP_DIR/${name}.out"
+    local expected_word_size="${4:-}"
+    local compressed_byte="$TMP_DIR/${name}_byte.huf"
+    local restored_byte="$TMP_DIR/${name}_byte.out"
+    local compressed_word="$TMP_DIR/${name}_word.huf"
+    local restored_word="$TMP_DIR/${name}_word.out"
 
-    "$HUFF" compress "$input" "$compressed" > "$TMP_DIR/${name}.log"
+    "$HUFF" compress "$input" "$compressed_byte" > "$TMP_DIR/${name}_byte.log"
     if [ -n "$expected_byte_size" ]; then
-        check_size "$compressed" "$expected_byte_size"
+        check_size "$compressed_byte" "$expected_byte_size"
     fi
-    "$HUFF" decompress "$compressed" "$restored" > /dev/null
-    cmp -s "$input" "$restored"
+    "$HUFF" decompress "$compressed_byte" "$restored_byte" > /dev/null
+    cmp -s "$input" "$restored_byte"
+
+    "$HUFF" compress --words "$input" "$compressed_word" > "$TMP_DIR/${name}_word.log"
+    if [ -n "$expected_word_size" ]; then
+        check_size "$compressed_word" "$expected_word_size"
+    fi
+    "$HUFF" decompress "$compressed_word" "$restored_word" > /dev/null
+    cmp -s "$input" "$restored_word"
 }
 
-echo "=== Byte Mode Expected Sizes and Round-Trips ==="
+echo "=== Byte and Word Mode Expected Sizes and Round-Trips ==="
 
 : > "$TMP_DIR/empty.bin"
-check_roundtrip "empty" "$TMP_DIR/empty.bin" 13
-grep -q "Ratio *: n/a" "$TMP_DIR/empty.log"
+check_roundtrip "empty" "$TMP_DIR/empty.bin" 13 13
+grep -q "Ratio *: n/a" "$TMP_DIR/empty_byte.log"
+grep -q "Ratio *: n/a" "$TMP_DIR/empty_word.log"
 
 printf 'a' > "$TMP_DIR/one_a.bin"
-check_roundtrip "one_a" "$TMP_DIR/one_a.bin" 14
+check_roundtrip "one_a" "$TMP_DIR/one_a.bin" 14 14
 
 python3 -c "import sys; sys.stdout.buffer.write(b'a' * 1000)" > "$TMP_DIR/a1000.bin"
-check_roundtrip "a1000" "$TMP_DIR/a1000.bin" 140
+check_roundtrip "a1000" "$TMP_DIR/a1000.bin" 140 507
 
 python3 -c "import sys; sys.stdout.buffer.write(bytes(range(256)))" > "$TMP_DIR/all256.bin"
-check_roundtrip "all256" "$TMP_DIR/all256.bin" 269
+check_roundtrip "all256" "$TMP_DIR/all256.bin" 269 269
 
 printf 'abracadabra' > "$TMP_DIR/abra.bin"
-check_roundtrip "abra" "$TMP_DIR/abra.bin" 23
-abra_hex=$(od -An -tx1 -v "$TMP_DIR/abra.huf" | tr -s ' \n' ' ' | sed 's/^ //;s/ $//')
+check_roundtrip "abra" "$TMP_DIR/abra.bin" 23 24
+abra_hex=$(od -An -tx1 -v "$TMP_DIR/abra_byte.huf" | tr -s ' \n' ' ' | sed 's/^ //;s/ $//')
 expected_abra_hex="48 55 46 43 01 0b 00 00 00 00 00 00 00 58 4b 1d 91 62 b9 00 6e 8a dc"
 if [ "$abra_hex" != "$expected_abra_hex" ]; then
     echo "FAIL: abracadabra hex mismatch" >&2
@@ -58,12 +69,12 @@ if [ "$abra_hex" != "$expected_abra_hex" ]; then
 fi
 
 python3 -c "import sys; sys.stdout.buffer.write(b'the cat ' * 500)" > "$TMP_DIR/thecat.bin"
-check_roundtrip "thecat" "$TMP_DIR/thecat.bin" 1271
+check_roundtrip "thecat" "$TMP_DIR/thecat.bin" 1271 399
 
 python3 -c "import sys; sys.stdout.buffer.write(b'x' * 600 + b' ')" > "$TMP_DIR/x600.bin"
-check_roundtrip "x600" "$TMP_DIR/x600.bin" 92
+check_roundtrip "x600" "$TMP_DIR/x600.bin" 92 364
 
-python3 -c "import os, sys, random; r = random.Random(12345); sys.stdout.buffer.write(bytes(r.randrange(256) for _ in range(100000)))" > "$TMP_DIR/random100k.bin"
+python3 -c "import sys, random; r = random.Random(12345); sys.stdout.buffer.write(bytes(r.randrange(256) for _ in range(100000)))" > "$TMP_DIR/random100k.bin"
 check_roundtrip "random100k" "$TMP_DIR/random100k.bin"
 
 python3 -c 'import sys; text = ("یہ اردو زبان کا ایک ٹیسٹ جملہ ہے جس میں مختلف الفاظ اور حروف شامل ہیں۔\n" * 20).encode("utf-8"); sys.stdout.buffer.write(text)' > "$TMP_DIR/urdu.txt"
@@ -73,7 +84,7 @@ if [ -f /usr/share/common-licenses/GPL-3 ]; then
     check_roundtrip "gpl3" "/usr/share/common-licenses/GPL-3"
 fi
 
-echo "Byte round-trips: all passed"
+echo "Byte + word round-trips: all passed"
 
 echo "=== Damaged Input and Truncation Checks ==="
 
@@ -110,8 +121,27 @@ expect_fail "huge claimed size" "$HUFF" decompress "$TMP_DIR/huge_size.huf" "$TM
 printf 'HUFC\x00\x05\x00\x00\x00\x00\x00\x00\x00abc' > "$TMP_DIR/bad_mode0.huf"
 expect_fail "mode 0 length mismatch" "$HUFF" decompress "$TMP_DIR/bad_mode0.huf" "$TMP_DIR/should_not_exist4.out"
 
-# Cut at every length from 0 to full size minus 1 for mode 0, mode 1 multi-symbol, and mode 1 single-symbol
-for target in "$TMP_DIR/empty.huf" "$TMP_DIR/abra.huf" "$TMP_DIR/a1000.huf" "$TMP_DIR/all256.huf"; do
+# Zero-length symbol in word mode: tree starts with leaf bit 1 followed by length 0x00 -> 0x80 0x00
+printf 'HUFC\x02\x01\x00\x00\x00\x00\x00\x00\x00\x80\x00' > "$TMP_DIR/zero_word.huf"
+expect_fail "zero-length symbol in word tree" "$HUFF" decompress "$TMP_DIR/zero_word.huf" "$TMP_DIR/should_not_exist5.out"
+
+# Word symbol longer than claimed original size (claims 2 bytes, single-symbol leaf is "abcd")
+python3 -c '
+import sys
+# Header: HUFC mode=2 size=2
+hdr = b"HUFC\x02\x02\x00\x00\x00\x00\x00\x00\x00"
+# Tree: 1 (leaf) + 8-bit len (4) + "abcd" -> pack bits MSB first
+bits = "1" + format(4, "08b") + "".join(format(b, "08b") for b in b"abcd")
+while len(bits) % 8 != 0:
+    bits += "0"
+tree = bytes(int(bits[i:i+8], 2) for i in range(0, len(bits), 8))
+data = b"\x00"
+sys.stdout.buffer.write(hdr + tree + data)
+' > "$TMP_DIR/overshoot.huf"
+expect_fail "decoded output exceeds original size" "$HUFF" decompress "$TMP_DIR/overshoot.huf" "$TMP_DIR/should_not_exist6.out"
+
+# Cut at every length from 0 to full size minus 1 across modes 0, 1, and 2
+for target in "$TMP_DIR/empty_byte.huf" "$TMP_DIR/abra_byte.huf" "$TMP_DIR/a1000_byte.huf" "$TMP_DIR/all256_byte.huf" "$TMP_DIR/thecat_word.huf"; do
     full_size=$(wc -c < "$target")
     len=0
     while [ "$len" -lt "$full_size" ]; do
@@ -129,6 +159,8 @@ done
 echo "=== CLI Argument and File Validation Checks ==="
 expect_fail "missing input" "$HUFF" compress "$TMP_DIR/no_such_file.txt" "$TMP_DIR/out.huf"
 expect_fail "wrong args" "$HUFF" compress "$TMP_DIR/abra.bin"
+expect_fail "wrong words args" "$HUFF" compress --words "$TMP_DIR/abra.bin"
+expect_fail "unknown option" "$HUFF" compress --badflag "$TMP_DIR/abra.bin" "$TMP_DIR/out.huf"
 expect_fail "unwritable dir" "$HUFF" compress "$TMP_DIR/abra.bin" "$TMP_DIR/missing_dir/out.huf"
 touch "$TMP_DIR/readonly.huf"
 chmod 444 "$TMP_DIR/readonly.huf"
@@ -137,6 +169,6 @@ chmod 644 "$TMP_DIR/readonly.huf"
 expect_fail "same file" "$HUFF" compress "$TMP_DIR/abra.bin" "$TMP_DIR/abra.bin"
 expect_fail "same canonical file" "$HUFF" compress "$TMP_DIR/abra.bin" "$TMP_DIR/./abra.bin"
 expect_fail "directory input" "$HUFF" show "$TMP_DIR"
-grep -q "Ratio *: 209.09%" "$TMP_DIR/abra.log"
+grep -q "Ratio *: 209.09%" "$TMP_DIR/abra_byte.log"
 
 echo "Status          : all roundtrip and error tests passed"

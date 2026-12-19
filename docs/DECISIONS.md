@@ -95,3 +95,27 @@
 - **Why this one was chosen:** `SortedList` takes `O(k)` per insertion (`O(k^2)` overall), while `MinHeap` takes `O(log k)` per insertion and extraction (`O(k log k)` overall). Even though `k <= 256` in byte mode hides the difference, word mode raises `k` into the thousands where `O(k^2)` becomes orders of magnitude slower.
 - **Cost:** Maintaining `MinHeap` (`siftUp` and `siftDown`) is slightly more code than inserting into a sorted list, and for very small `k` (such as `k = 16`), a sorted list can perform fewer comparisons because `extractMin` makes zero comparisons and `insert` stops early.
 - **Why it matters to this project:** Directly demonstrates why `O(k log k)` scaling beats `O(k^2)` as alphabet size `k` grows in word-level compression.
+
+## 13. Separate Chaining vs. Open Addressing in HashTable
+
+- **Decision:** Implement `HashTable` with separate chaining (`HashEntry*` singly linked lists per bucket) alongside an `orderedEntries` vector tracking first-appearance order.
+- **Other options:** Open addressing with linear probing, quadratic probing, or double hashing.
+- **Why this one was chosen:** With separate chaining, each `HashEntry` stays at a fixed heap address across bucket rehashes, so `orderedEntries` pointers remain valid without rewriting index maps, and chains degrade gracefully under hash collisions.
+- **Cost:** One pointer (`next`) per `HashEntry` plus dynamic allocation per distinct key.
+- **Why it matters to this project:** Word-mode symbol counting needs exact first-appearance order (`0 .. k-1`) and safe collision handling even when keys map to the same bucket.
+
+## 14. Load Factor Threshold of 0.75 and Doubling Bucket Count
+
+- **Decision:** Double the bucket array and rehash whenever inserting a new distinct key would push the load factor strictly above `0.75` (`(size + 1) * 4 > buckets * 3`).
+- **Other options:** Thresholds such as `0.5` or `1.0`, or resizing by fixed increments instead of doubling.
+- **Why this one was chosen:** Doubling guarantees `O(1)` amortized insertion cost across any number of distinct tokens, and keeping the load factor at or below `0.75` limits average bucket chain length to less than 1 entry.
+- **Cost:** At least 25% of buckets remain empty on average, and a single resize takes `O(k)` time to relink entries.
+- **Why it matters to this project:** Prevents bucket chains from slowing down word-mode tokenization on large text files with thousands of distinct words.
+
+## 15. Word Token Definition (Runs of ASCII Letters up to 255 Bytes)
+
+- **Decision:** Define a word token as a contiguous run of ASCII letters (`A-Z` or `a-z`) split at most every 255 bytes, and treat every other byte (spaces, punctuation, digits, newlines, UTF-8 bytes) as a 1-byte token by itself.
+- **Other options:** Splitting only on whitespace (`' '`, `'\n'`, `'\t'`) with arbitrary-length tokens.
+- **Why this one was chosen:** Whitespace splitting lumps punctuation with words (making `"cat"` and `"cat,"` different symbols) and allows arbitrarily long tokens that cannot fit in an 8-bit leaf length field. Splitting ASCII letter runs at 255 bytes caps every leaf length to 1 byte (`1..255`) and compresses spaces, punctuation, and repeated words cleanly.
+- **Cost:** Non-English UTF-8 words are tokenized byte by byte, and runs of more than 255 ASCII letters (such as 1,000 copies of `'a'`) emit multiple 255-byte tokens.
+- **Why it matters to this project:** Produces dramatic size savings on structured English text (`the cat ` repeated 500 times drops from 1,271 bytes to 399 bytes) while remaining 100% lossless on arbitrary binary data.

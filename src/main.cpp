@@ -16,14 +16,29 @@ int main(int argc, char* argv[]) {
 
         string command = argv[1];
         if (command == "compress") {
-            if (argc != 4) {
-                throw invalid_argument(
-                    "Wrong arguments for compress (got " + to_string(argc - 1) +
-                    "). Expected: ./huff compress <input> <output>"
-                );
+            if (argc == 4) {
+                if (string(argv[2]) == "--words") {
+                    throw invalid_argument(
+                        "Missing output path after --words. Expected: ./huff compress --words <input> <output>"
+                    );
+                }
+                Compressor::compressFile(argv[2], argv[3], false);
+                return 0;
             }
-            Compressor::compressFile(argv[2], argv[3]);
-            return 0;
+            if (argc == 5) {
+                string option = argv[2];
+                if (option != "--words") {
+                    throw invalid_argument(
+                        "Unknown compress option '" + option + "'. Expected --words."
+                    );
+                }
+                Compressor::compressFile(argv[3], argv[4], true);
+                return 0;
+            }
+            throw invalid_argument(
+                "Wrong arguments for compress (got " + to_string(argc - 1) +
+                "). Expected: ./huff compress [--words] <input> <output>"
+            );
         }
 
         if (command == "decompress") {

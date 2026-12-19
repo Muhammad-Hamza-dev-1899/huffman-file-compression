@@ -4,10 +4,10 @@ CXXFLAGS = -std=c++17 -Wall -Wextra -O2
 
 BUILD_DIR = build
 
-CORE_OBJS = $(BUILD_DIR)/HuffmanNode.o $(BUILD_DIR)/MinHeap.o $(BUILD_DIR)/SortedList.o $(BUILD_DIR)/BitWriter.o $(BUILD_DIR)/BitReader.o $(BUILD_DIR)/HuffmanTree.o
+CORE_OBJS = $(BUILD_DIR)/HuffmanNode.o $(BUILD_DIR)/MinHeap.o $(BUILD_DIR)/SortedList.o $(BUILD_DIR)/HashTable.o $(BUILD_DIR)/BitWriter.o $(BUILD_DIR)/BitReader.o $(BUILD_DIR)/HuffmanTree.o
 CLI_OBJS = $(CORE_OBJS) $(BUILD_DIR)/Compressor.o $(BUILD_DIR)/main.o
 
-TEST_BINS = test_heap test_list test_tree test_bits
+TEST_BINS = test_heap test_list test_hash test_tree test_bits
 
 .PHONY: all test bench clean
 
@@ -25,16 +25,19 @@ $(BUILD_DIR)/MinHeap.o: src/MinHeap.cpp include/MinHeap.h include/HuffmanNode.h 
 $(BUILD_DIR)/SortedList.o: src/SortedList.cpp include/SortedList.h include/HuffmanNode.h | $(BUILD_DIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
+$(BUILD_DIR)/HashTable.o: src/HashTable.cpp include/HashTable.h | $(BUILD_DIR)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
+
 $(BUILD_DIR)/BitWriter.o: src/BitWriter.cpp include/BitWriter.h | $(BUILD_DIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/BitReader.o: src/BitReader.cpp include/BitReader.h | $(BUILD_DIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/HuffmanTree.o: src/HuffmanTree.cpp include/HuffmanTree.h include/MinHeap.h include/SortedList.h include/HuffmanNode.h include/BitWriter.h include/BitReader.h | $(BUILD_DIR)
+$(BUILD_DIR)/HuffmanTree.o: src/HuffmanTree.cpp include/HuffmanTree.h include/MinHeap.h include/SortedList.h include/HashTable.h include/HuffmanNode.h include/BitWriter.h include/BitReader.h | $(BUILD_DIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/Compressor.o: src/Compressor.cpp include/Compressor.h include/HuffmanTree.h include/HuffmanNode.h include/BitWriter.h include/BitReader.h | $(BUILD_DIR)
+$(BUILD_DIR)/Compressor.o: src/Compressor.cpp include/Compressor.h include/HuffmanTree.h include/HashTable.h include/HuffmanNode.h include/BitWriter.h include/BitReader.h | $(BUILD_DIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/main.o: src/main.cpp include/Compressor.h | $(BUILD_DIR)
@@ -49,6 +52,9 @@ test_heap: tests/test_heap.cpp $(BUILD_DIR)/HuffmanNode.o $(BUILD_DIR)/MinHeap.o
 test_list: tests/test_list.cpp $(CORE_OBJS)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< $(CORE_OBJS) -o $@
 
+test_hash: tests/test_hash.cpp $(BUILD_DIR)/HashTable.o
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< $(BUILD_DIR)/HashTable.o -o $@
+
 test_tree: tests/test_tree.cpp $(CORE_OBJS)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< $(CORE_OBJS) -o $@
 
@@ -61,6 +67,7 @@ compare_queues: bench/compare_queues.cpp $(CORE_OBJS)
 test: huff $(TEST_BINS)
 	./test_heap
 	./test_list
+	./test_hash
 	./test_tree
 	./test_bits
 	bash tests/roundtrip.sh
