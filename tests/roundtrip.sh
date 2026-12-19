@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-HUFF="./huff"
+HUFF="${HUFF:-./huff}"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
@@ -31,14 +31,22 @@ check_roundtrip() {
         check_size "$compressed_byte" "$expected_byte_size"
     fi
     "$HUFF" decompress "$compressed_byte" "$restored_byte" > /dev/null
-    cmp -s "$input" "$restored_byte"
+    if ! cmp -s "$input" "$restored_byte"; then
+        echo "FAIL: byte round-trip output differs for $name" >&2
+        cmp "$input" "$restored_byte" >&2 || true
+        exit 1
+    fi
 
     "$HUFF" compress --words "$input" "$compressed_word" > "$TMP_DIR/${name}_word.log"
     if [ -n "$expected_word_size" ]; then
         check_size "$compressed_word" "$expected_word_size"
     fi
     "$HUFF" decompress "$compressed_word" "$restored_word" > /dev/null
-    cmp -s "$input" "$restored_word"
+    if ! cmp -s "$input" "$restored_word"; then
+        echo "FAIL: word round-trip output differs for $name" >&2
+        cmp "$input" "$restored_word" >&2 || true
+        exit 1
+    fi
 }
 
 echo "=== Byte and Word Mode Expected Sizes and Round-Trips ==="
@@ -91,8 +99,19 @@ echo "=== Damaged Input and Truncation Checks ==="
 expect_fail() {
     local desc="$1"
     shift
-    if "$@" > /dev/null 2> "$TMP_DIR/err.log"; then
-        echo "FAIL: expected failure for $desc" >&2
+    local exit_code=0
+    set +e
+    timeout 10 "$@" > /dev/null 2> "$TMP_DIR/err.log"
+    exit_code=$?
+    set -e
+    if [ "$exit_code" -ne 1 ]; then
+        echo "FAIL: expected exit code 1 for $desc, got $exit_code" >&2
+        cat "$TMP_DIR/err.log" >&2 || true
+        exit 1
+    fi
+    if ! grep -q "^Input error:" "$TMP_DIR/err.log"; then
+        echo "FAIL: expected 'Input error:' message for $desc" >&2
+        cat "$TMP_DIR/err.log" >&2 || true
         exit 1
     fi
 }
@@ -162,10 +181,14 @@ expect_fail "wrong args" "$HUFF" compress "$TMP_DIR/abra.bin"
 expect_fail "wrong words args" "$HUFF" compress --words "$TMP_DIR/abra.bin"
 expect_fail "unknown option" "$HUFF" compress --badflag "$TMP_DIR/abra.bin" "$TMP_DIR/out.huf"
 expect_fail "unwritable dir" "$HUFF" compress "$TMP_DIR/abra.bin" "$TMP_DIR/missing_dir/out.huf"
-touch "$TMP_DIR/readonly.huf"
-chmod 444 "$TMP_DIR/readonly.huf"
-expect_fail "read-only output" "$HUFF" compress "$TMP_DIR/abra.bin" "$TMP_DIR/readonly.huf"
-chmod 644 "$TMP_DIR/readonly.huf"
+if [ "$(id -u)" -eq 0 ]; then
+    echo "Skipped read-only output test (running as root)."
+else
+    touch "$TMP_DIR/readonly.huf"
+    chmod 444 "$TMP_DIR/readonly.huf"
+    expect_fail "read-only output" "$HUFF" compress "$TMP_DIR/abra.bin" "$TMP_DIR/readonly.huf"
+    chmod 644 "$TMP_DIR/readonly.huf"
+fi
 expect_fail "same file" "$HUFF" compress "$TMP_DIR/abra.bin" "$TMP_DIR/abra.bin"
 expect_fail "same canonical file" "$HUFF" compress "$TMP_DIR/abra.bin" "$TMP_DIR/./abra.bin"
 expect_fail "directory input" "$HUFF" show "$TMP_DIR"
