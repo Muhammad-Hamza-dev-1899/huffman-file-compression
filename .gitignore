@@ -1,4 +1,5 @@
 build/
+build-sanitize/
 *.o
 *.d
 huff
