@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+trap 'echo "Failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 
 HUFF="${HUFF:-./huff}"
 TMP_DIR="$(mktemp -d)"
@@ -312,15 +313,23 @@ if grep -q '"lambda"' "$TMP_DIR/show_words_ties.log"; then
     exit 1
 fi
 
-if [ -f /usr/share/common-licenses/GPL-3 ]; then
-    "$HUFF" show --words /usr/share/common-licenses/GPL-3 > "$TMP_DIR/show_words_gpl.log"
-    grep -q "Distinct words   : 1203" "$TMP_DIR/show_words_gpl.log"
-    grep -q "Buckets          : 2048" "$TMP_DIR/show_words_gpl.log"
-    grep -q "Load factor      : 0.5874" "$TMP_DIR/show_words_gpl.log"
-    grep -q "Buckets in use   : 919" "$TMP_DIR/show_words_gpl.log"
-    grep -q "Longest chain    : 5" "$TMP_DIR/show_words_gpl.log"
-    grep -q '^10\. ' "$TMP_DIR/show_words_gpl.log"
-fi
+# System GPL-3 revisions differ across distributions. Use fixed data for
+# exact hash statistics: 1,202 distinct three-letter words plus the space.
+python3 - <<'PYWORDS' > "$TMP_DIR/many_words.txt"
+from itertools import islice, product
+from string import ascii_lowercase
+
+words = islice(product(ascii_lowercase, repeat=3), 1202)
+print(" ".join("".join(word) for word in words), end="")
+PYWORDS
+report="$TMP_DIR/show_many_words.log"
+"$HUFF" show --words "$TMP_DIR/many_words.txt" > "$report"
+grep -Fxq "Distinct words   : 1203" "$report"
+grep -Fxq "Buckets          : 2048" "$report"
+grep -Fxq "Load factor      : 0.5874" "$report"
+grep -Fxq "Buckets in use   : 862" "$report"
+grep -Fxq "Longest chain    : 3" "$report"
+grep -q '^10\. ' "$report"
 
 expect_fail_msg "steps and words together" "Cannot combine --steps and --words" "$HUFF" show --steps --words "$TMP_DIR/abra.bin"
 expect_fail_msg "words and steps together" "Cannot combine --steps and --words" "$HUFF" show --words --steps "$TMP_DIR/abra.bin"
