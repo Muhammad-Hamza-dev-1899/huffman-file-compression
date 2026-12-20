@@ -15,3 +15,6 @@ tests/tmp_*
 task_1.cpp
 File_Compression_Project_Scope.pdf
 test_failures
+
+out/
+*.exe

@@ -1,0 +1,64 @@
+name: Build and test
+
+on:
+  pull_request:
+  push:
+    branches: ['**']
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [ubuntu-22.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Configure
+        run: cmake -S . -B out -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build out --config Release --parallel
+      - name: Test
+        run: ctest --test-dir out -C Release --output-on-failure
+      - name: Linux extended tests
+        if: runner.os == 'Linux'
+        run: |
+          make -j2 test
+          python3 tests/verify_results.py
+      - name: Package Windows executable
+        if: runner.os == 'Windows'
+        run: Compress-Archive -Path out/Release/huff.exe, README.md -DestinationPath huff-windows-x64.zip
+      - name: Package Linux executable
+        if: runner.os == 'Linux'
+        run: tar -czf huff-linux-x64.tar.gz README.md -C out huff
+      - uses: actions/upload-artifact@v6
+        with:
+          name: huff-${{ runner.os }}
+          path: huff-*.*
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: huff-*
+          merge-multiple: true
+      - name: Prepare draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum huff-windows-x64.zip huff-linux-x64.tar.gz > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --draft --generate-notes \
+            huff-windows-x64.zip huff-linux-x64.tar.gz SHA256SUMS

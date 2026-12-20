@@ -4,10 +4,26 @@
 #include <stdexcept>
 #include <string>
 
+#ifdef _WIN32
+#include <filesystem>
+#include <vector>
+#endif
+
 using namespace std;
 
+#ifdef _WIN32
+int wmain(int argc, wchar_t* wideArgs[]) {
+#else
 int main(int argc, char* argv[]) {
+#endif
     try {
+#ifdef _WIN32
+        // Keep Unicode filenames intact across the string-based CLI interface.
+        vector<string> argv;
+        for (int i = 0; i < argc; ++i) {
+            argv.push_back(filesystem::path(wideArgs[i]).u8string());
+        }
+#endif
         if (argc < 2) {
             throw invalid_argument(
                 "Missing command. Expected compress, decompress, or show."

@@ -9,7 +9,17 @@
 #include <cstdio>
 #include <cstdlib>
 #include <system_error>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <io.h>
+#include <algorithm>
+#include <random>
+#else
 #include <unistd.h>
+#endif
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -33,14 +43,16 @@ void rejectSameFile(const string& inputPath, const string& outputPath) {
         throw invalid_argument("Input and output cannot be the same file: " + inputPath);
     }
 
+    const auto input = filesystem::u8path(inputPath);
+    const auto output = filesystem::u8path(outputPath);
     error_code ec;
-    filesystem::path inCanonical = filesystem::weakly_canonical(inputPath, ec);
-    filesystem::path outCanonical = filesystem::weakly_canonical(outputPath, ec);
+    filesystem::path inCanonical = filesystem::weakly_canonical(input, ec);
+    filesystem::path outCanonical = filesystem::weakly_canonical(output, ec);
     if (!ec && inCanonical == outCanonical) {
         throw invalid_argument("Input and output refer to the same file: " + outputPath);
     }
 
-    if (filesystem::exists(outputPath, ec) && filesystem::equivalent(inputPath, outputPath, ec)) {
+    if (filesystem::exists(output, ec) && filesystem::equivalent(input, output, ec)) {
         if (!ec) {
             throw invalid_argument("Input and output link to the same file: " + outputPath);
         }
@@ -48,7 +60,7 @@ void rejectSameFile(const string& inputPath, const string& outputPath) {
 }
 
 vector<uint8_t> readBinaryFile(const string& filePath) {
-    filesystem::path pathObj(filePath);
+    const auto pathObj = filesystem::u8path(filePath);
     if (!filesystem::exists(pathObj)) {
         throw runtime_error("Input file does not exist: " + filePath);
     }
@@ -56,7 +68,7 @@ vector<uint8_t> readBinaryFile(const string& filePath) {
         throw runtime_error("Input path is a directory, not a file: " + filePath);
     }
 
-    ifstream inputFile(filePath, ios::binary);
+    ifstream inputFile(pathObj, ios::binary);
     if (!inputFile.is_open()) {
         throw runtime_error("Cannot open input file: " + filePath);
     }
@@ -80,10 +92,15 @@ vector<uint8_t> readBinaryFile(const string& filePath) {
 }
 
 void writeBinaryFile(const string& filePath, const vector<uint8_t>& bytes) {
-    filesystem::path destination(filePath);
+    const auto destination = filesystem::u8path(filePath);
     auto status = filesystem::symlink_status(destination);
     if (filesystem::exists(status)) {
-        if (!filesystem::is_regular_file(status) || access(filePath.c_str(), W_OK) != 0) {
+#ifdef _WIN32
+        const bool writable = _waccess(destination.c_str(), 2) == 0;
+#else
+        const bool writable = access(filePath.c_str(), W_OK) == 0;
+#endif
+        if (!filesystem::is_regular_file(status) || !writable) {
             throw runtime_error("Expected a writable regular output file: " + filePath);
         }
     }
@@ -91,6 +108,53 @@ void writeBinaryFile(const string& filePath, const vector<uint8_t>& bytes) {
     // Let's say our output file already contains 1000 bytes. If we open it with
     // ios::trunc, we lose all 1000 bytes even if our first write fails.
     // So we create a unique temporary file in the SAME directory for rename().
+#ifdef _WIN32
+    // CREATE_NEW prevents a collision from truncating someone else's file.
+    random_device random;
+    filesystem::path tempPath;
+    HANDLE file = INVALID_HANDLE_VALUE;
+    for (int attempt = 0; attempt < 32; ++attempt) {
+        tempPath = destination.parent_path() / (L".huff-" + to_wstring(random()));
+        file = CreateFileW(tempPath.c_str(), GENERIC_WRITE, 0, nullptr,
+                           CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file != INVALID_HANDLE_VALUE) break;
+        const DWORD error = GetLastError();
+        if (error != ERROR_FILE_EXISTS) {
+            throw system_error(error, system_category(), "Cannot create temporary file for " + filePath);
+        }
+    }
+    if (file == INVALID_HANDLE_VALUE) {
+        throw runtime_error("Cannot create unique temporary file for " + filePath);
+    }
+
+    try {
+        size_t written = 0;
+        while (written < bytes.size()) {
+            const DWORD chunk = static_cast<DWORD>(min<size_t>(bytes.size() - written, 1 << 20));
+            DWORD count = 0;
+            if (!WriteFile(file, bytes.data() + written, chunk, &count, nullptr)) {
+                const DWORD error = GetLastError();
+                throw system_error(error, system_category(), "Cannot write " + filePath);
+            }
+            if (count == 0) throw runtime_error("Cannot write " + filePath);
+            written += count;
+        }
+        const BOOL closed = CloseHandle(file);
+        file = INVALID_HANDLE_VALUE;
+        if (!closed) {
+            const DWORD error = GetLastError();
+            throw system_error(error, system_category(), "Cannot close " + filePath);
+        }
+        if (!MoveFileExW(tempPath.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+            const DWORD error = GetLastError();
+            throw system_error(error, system_category(), "Cannot replace " + filePath);
+        }
+    } catch (...) {
+        if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+        DeleteFileW(tempPath.c_str());
+        throw;
+    }
+#else
     string tempPath = (destination.parent_path() / ".huff-XXXXXX").string();
     int fd = mkstemp(tempPath.data());
     if (fd == -1) {
@@ -127,6 +191,7 @@ void writeBinaryFile(const string& filePath, const vector<uint8_t>& bytes) {
         unlink(tempPath.c_str());
         throw;
     }
+#endif
 }
 
 vector<uint8_t> buildHeader(uint8_t mode, uint64_t originalSize, uint32_t checksum) {
