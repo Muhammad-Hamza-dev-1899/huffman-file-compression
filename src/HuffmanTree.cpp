@@ -19,13 +19,14 @@ string describeHeapNode(const HuffmanNode* node) {
     return "#" + to_string(node->order);
 }
 
-void recordHeapStep(const string& action, const MinHeap& heap, vector<HeapStep>* stepLog) {
+void recordHeapStep(const char* action, const HuffmanNode* node, const MinHeap& heap, vector<HeapStep>* stepLog) {
     if (stepLog == nullptr) {
         return;
     }
 
     HeapStep step;
-    step.action = action;
+    // Since we only need these strings for show --steps, we create them after checking stepLog.
+    step.action = action + describeHeapNode(node);
     const vector<HuffmanNode*>& nodes = heap.getNodes();
     step.arrayItems.reserve(nodes.size());
     for (size_t i = 0; i < nodes.size(); i++) {
@@ -176,25 +177,28 @@ uint64_t HuffmanTree::buildWithHeap(
                 delete leaf;
                 throw;
             }
-            recordHeapStep("insert " + describeHeapNode(leaf), heap, stepLog);
+            recordHeapStep("insert ", leaf, heap, stepLog);
         }
 
         // We take the two smallest nodes from the heap because they belong at the
         // deepest unused level of the tree, giving rare symbols the longest codes.
         // The first extracted node becomes the left child (bit 0) and the second
         // becomes the right child (bit 1) so ties stay deterministic across runs.
+        // E.g. if we start with 5 leaves, after each merge we have 4, 3, 2 and finally 1 node in the heap.
+        // So for k leaves, we have to perform exactly k - 1 merges.
         while (heap.size() > 1) {
             HuffmanNode* leftChild = heap.extractMin();
-            recordHeapStep("extract " + describeHeapNode(leftChild), heap, stepLog);
             HuffmanNode* rightChild = nullptr;
             HuffmanNode* parentNode = nullptr;
             try {
+                // We have already removed leftChild. If saving this step fails,
+                // we have to delete it ourselves since the heap no longer has it.
+                recordHeapStep("extract ", leftChild, heap, stepLog);
                 rightChild = heap.extractMin();
-                recordHeapStep("extract " + describeHeapNode(rightChild), heap, stepLog);
+                recordHeapStep("extract ", rightChild, heap, stepLog);
                 parentNode = mergeNodes(leftChild, rightChild, nextOrder, mergeLog);
                 nextOrder++;
                 heap.insert(parentNode);
-                recordHeapStep("insert " + describeHeapNode(parentNode), heap, stepLog);
             } catch (...) {
                 if (parentNode != nullptr) {
                     // parentNode owns both children, so destroying it frees all three once.
@@ -205,10 +209,13 @@ uint64_t HuffmanTree::buildWithHeap(
                 }
                 throw;
             }
+            // Now the heap contains parentNode. If saving the step fails here,
+            // the outer catch will delete the parent and both children exactly once.
+            recordHeapStep("insert ", parentNode, heap, stepLog);
         }
 
         root = heap.extractMin();
-        recordHeapStep("extract " + describeHeapNode(root), heap, stepLog);
+        recordHeapStep("extract ", root, heap, stepLog);
     } catch (...) {
         while (!heap.isEmpty()) {
             destroySubtree(heap.extractMin());

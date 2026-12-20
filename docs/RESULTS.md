@@ -2,6 +2,8 @@
 
 ## 1. Priority Queue Comparison (`make bench`)
 
+These original timings predate the heap tracing fix. See [the review](REVIEW.md) for updated medians.
+
 Output from `./compare_queues` using a fixed pseudo-random seed across symbol counts `k` from 16 to 16,384:
 
 ```text
@@ -20,7 +22,7 @@ k            Heap Comp       List Comp  Heap Time (ms)  List Time (ms)
 
 - **Small `k` where the heap does not win on comparisons (`k = 16`):** At `k = 16`, `SortedList` performed fewer comparisons (`137` vs. `156`). `SortedList::extractMin` performs zero comparisons and `SortedList::insert` stops scanning as soon as it passes smaller nodes, while `MinHeap::siftDown` performs up to two child comparisons per level. Sub-millisecond wall-clock timings at small `k` are too short to trust reliably across runs and machines, so comparison count is the stable metric there.
 - **Crossover in byte-mode range (`k = 64` to `256`):** By `k = 64`, `MinHeap` already cuts comparisons in half (`1,124` vs. `2,474`), and by `k = 256` (the maximum alphabet size of byte mode), `MinHeap` uses 6.0x fewer comparisons (`6,453` vs. `38,828`).
-- **Word-mode scale (`k = 1,024` to `16,384`):** Because `SortedList` scales as `O(k^2)` while `MinHeap` scales as `O(k log k)`, doubling `k` multiplies `SortedList` work by ~4x. At `k = 16,384`, `SortedList` needs `156,489,179` comparisons and `1.49` seconds, whereas `MinHeap` needs only `803,107` comparisons (194.9x fewer) and `12.76 ms` (117.0x faster).
+- **Word-mode scale (`k = 1,024` to `16,384`):** Because `SortedList` scales as `O(k^2)` while `MinHeap` scales as `O(k log k)`, each fourfold increase in `k` at the larger sizes multiplies list comparisons by about 16. At `k = 16,384`, `SortedList` needs `156,489,179` comparisons and `1.49` seconds, whereas `MinHeap` needs only `803,107` comparisons (194.9x fewer) and `12.76 ms` (117.0x faster).
 
 ---
 
@@ -56,4 +58,4 @@ Verified by `tests/roundtrip.sh` with `cmp`:
 | `x` repeated 600 times + space | 601 | 96 | 368 |
 
 - Files with zero redundancy or overhead larger than any savings (`empty`, `a`, `0..255`, and `abracadabra` in `--words` mode) cleanly trigger stored mode (`mode 0`), capping file growth at the 17-byte header.
-- Highly repetitive word text (`the cat ` repeated 500 times) drops from `4,000` bytes to `1,275` bytes in byte mode (`31.88%`) and `403` bytes in word mode (`10.08%`).
+- Highly repetitive word text (`the cat ` repeated 500 times) drops from `4,000` bytes to `1,275` bytes in byte mode (`31.88%`) and `403` bytes in word mode (`exactly 10.075%, displayed as 10.07% by the CLI on this build due to binary floating-point rounding`).

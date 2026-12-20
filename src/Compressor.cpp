@@ -5,6 +5,11 @@
 #include "HashTable.h"
 #include "HuffmanTree.h"
 #include "MinHeap.h"
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <system_error>
+#include <unistd.h>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -75,22 +80,52 @@ vector<uint8_t> readBinaryFile(const string& filePath) {
 }
 
 void writeBinaryFile(const string& filePath, const vector<uint8_t>& bytes) {
-    filesystem::path pathObj(filePath);
-    if (filesystem::is_directory(pathObj)) {
-        throw runtime_error("Output path is a directory, not a file: " + filePath);
+    filesystem::path destination(filePath);
+    auto status = filesystem::symlink_status(destination);
+    if (filesystem::exists(status)) {
+        if (!filesystem::is_regular_file(status) || access(filePath.c_str(), W_OK) != 0) {
+            throw runtime_error("Expected a writable regular output file: " + filePath);
+        }
     }
 
-    ofstream outputFile(filePath, ios::binary | ios::trunc);
-    if (!outputFile.is_open()) {
-        throw runtime_error("Cannot open output file for writing: " + filePath);
+    // Let's say our output file already contains 1000 bytes. If we open it with
+    // ios::trunc, we lose all 1000 bytes even if our first write fails.
+    // So we create a unique temporary file in the SAME directory for rename().
+    string tempPath = (destination.parent_path() / ".huff-XXXXXX").string();
+    int fd = mkstemp(tempPath.data());
+    if (fd == -1) {
+        throw system_error(errno, generic_category(), "Cannot create temporary file for " + filePath);
     }
 
-    if (!bytes.empty()) {
-        outputFile.write(reinterpret_cast<const char*>(bytes.data()), static_cast<streamsize>(bytes.size()));
-    }
-    outputFile.flush();
-    if (!outputFile) {
-        throw runtime_error("Failed while writing output file: " + filePath);
+    try {
+        size_t written = 0;
+        while (written < bytes.size()) {
+            // E.g. if write stores only 60 out of 100 bytes, we start again at index 60.
+            ssize_t count = write(fd, bytes.data() + written, bytes.size() - written);
+            if (count < 0 && errno == EINTR) {
+                continue;
+            }
+            if (count <= 0) {
+                throw system_error(count == 0 ? EIO : errno, generic_category(), "Cannot write " + filePath);
+            }
+            written += static_cast<size_t>(count);
+        }
+
+        // On Linux, even a failed close releases the descriptor. We mustn't close it twice.
+        int result = close(fd);
+        fd = -1;
+        if (result != 0) {
+            throw system_error(errno, generic_category(), "Cannot close " + filePath);
+        }
+        if (rename(tempPath.c_str(), filePath.c_str()) != 0) {
+            throw system_error(errno, generic_category(), "Cannot replace " + filePath);
+        }
+    } catch (...) {
+        if (fd != -1) {
+            close(fd);
+        }
+        unlink(tempPath.c_str());
+        throw;
     }
 }
 
@@ -134,6 +169,8 @@ bool isAsciiLetter(uint8_t byteValue) {
 }
 
 string nextWordToken(const vector<uint8_t>& data, size_t& pos) {
+    // Let's say our input is 'the cat '. We get 'the', ' ', 'cat' and ' '.
+    // Since we want the exact same file back, we have to count both spaces as well.
     if (!isAsciiLetter(data[pos])) {
         string token(1, static_cast<char>(data[pos]));
         pos++;
@@ -225,6 +262,8 @@ void encodeWords(
     size_t pos = 0;
     while (pos < inputBytes.size()) {
         string token = nextWordToken(inputBytes, pos);
+        // E.g. if 'cat' was our third distinct token, its index is 2.
+        // Now we use this same index to get its code, even if we resized the hash table.
         int order = wordCounts.getOrder(token);
         writer.writeBits(tree.getCodeByOrder(order));
     }
@@ -372,6 +411,9 @@ vector<HuffmanNode*> selectTopTenWords(const HashTable& wordCounts) {
     const int TOP_LIMIT = 10;
     MinHeap topHeap;
     vector<HuffmanNode*> selected;
+    // We can have at most 10 nodes. Let's reserve these slots before removing
+    // any node from the heap so push_back won't have to allocate more memory.
+    selected.reserve(TOP_LIMIT);
 
     try {
         for (int i = 0; i < wordCounts.size(); i++) {
@@ -459,6 +501,8 @@ void Compressor::compressFile(const string& inputPath, const string& outputPath,
 
     const vector<uint8_t>& treeBytes = treeWriter.getBytes();
     const vector<uint8_t>& dataBytes = dataWriter.getBytes();
+    // For 'abracadabra', we have 49 tree bits and 23 data bits.
+    // Since we pad each part separately, we get 7 + 3 bytes, i.e. 10 bytes instead of 9.
     size_t huffmanTotalSize = HEADER_SIZE + treeBytes.size() + dataBytes.size();
 
     // If Huffman coding does not produce a strictly smaller file than storing

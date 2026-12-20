@@ -52,6 +52,7 @@ void BitWriter::writeByte(uint8_t byteValue) {
 }
 
 void BitWriter::flush() {
+    // E.g. if we have written only 101, we still have to store this last byte (10100000).
     if (bitCount > 0) {
         // Remaining lower bits in currentByte were initialized to 0, so pushing
         // currentByte pads the trailing bits with zeros automatically.

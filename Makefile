@@ -13,8 +13,8 @@ CLI_OBJS = $(CORE_OBJS) $(BUILD_DIR)/Checksum.o $(BUILD_DIR)/Compressor.o $(BUIL
 SAN_CORE_OBJS = $(SAN_OBJ_DIR)/HuffmanNode.o $(SAN_OBJ_DIR)/MinHeap.o $(SAN_OBJ_DIR)/SortedList.o $(SAN_OBJ_DIR)/HashTable.o $(SAN_OBJ_DIR)/BitWriter.o $(SAN_OBJ_DIR)/BitReader.o $(SAN_OBJ_DIR)/HuffmanTree.o
 SAN_CLI_OBJS = $(SAN_CORE_OBJS) $(SAN_OBJ_DIR)/Checksum.o $(SAN_OBJ_DIR)/Compressor.o $(SAN_OBJ_DIR)/main.o
 
-TEST_BINS = test_heap test_list test_hash test_tree test_bits
-SAN_TEST_BINS = $(SAN_DIR)/test_heap $(SAN_DIR)/test_list $(SAN_DIR)/test_hash $(SAN_DIR)/test_tree $(SAN_DIR)/test_bits
+TEST_BINS = test_heap test_list test_hash test_tree test_bits test_failures
+SAN_TEST_BINS = $(SAN_DIR)/test_heap $(SAN_DIR)/test_list $(SAN_DIR)/test_hash $(SAN_DIR)/test_tree $(SAN_DIR)/test_bits $(SAN_DIR)/test_failures
 
 .PHONY: all test sanitize bench clean
 
@@ -68,6 +68,9 @@ test_list: tests/test_list.cpp $(CORE_OBJS)
 test_hash: tests/test_hash.cpp $(BUILD_DIR)/HashTable.o
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< $(BUILD_DIR)/HashTable.o -o $@
 
+test_failures: tests/test_failures.cpp $(CORE_OBJS)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $^ -Wl,--wrap=_Znwm -o $@
+
 test_tree: tests/test_tree.cpp $(CORE_OBJS)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< $(CORE_OBJS) -o $@
 
@@ -119,6 +122,9 @@ $(SAN_DIR)/test_list: tests/test_list.cpp $(SAN_CORE_OBJS)
 $(SAN_DIR)/test_hash: tests/test_hash.cpp $(SAN_OBJ_DIR)/HashTable.o
 	$(CXX) $(CPPFLAGS) $(SAN_CXXFLAGS) $< $(SAN_OBJ_DIR)/HashTable.o -o $@
 
+$(SAN_DIR)/test_failures: tests/test_failures.cpp $(SAN_CORE_OBJS)
+	$(CXX) $(CPPFLAGS) $(SAN_CXXFLAGS) $^ -Wl,--wrap=_Znwm -o $@
+
 $(SAN_DIR)/test_tree: tests/test_tree.cpp $(SAN_CORE_OBJS)
 	$(CXX) $(CPPFLAGS) $(SAN_CXXFLAGS) $< $(SAN_CORE_OBJS) -o $@
 
@@ -130,6 +136,7 @@ test: huff $(TEST_BINS)
 	./test_list
 	./test_hash
 	./test_tree
+	./test_failures
 	./test_bits
 	bash tests/roundtrip.sh
 
@@ -138,6 +145,7 @@ sanitize: $(SAN_DIR)/huff $(SAN_TEST_BINS)
 	./$(SAN_DIR)/test_list
 	./$(SAN_DIR)/test_hash
 	./$(SAN_DIR)/test_tree
+	./$(SAN_DIR)/test_failures
 	./$(SAN_DIR)/test_bits
 	HUFF=./$(SAN_DIR)/huff bash tests/roundtrip.sh
 

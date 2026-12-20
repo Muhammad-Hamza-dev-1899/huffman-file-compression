@@ -124,9 +124,9 @@
 
 - **Decision:** Store a 4-byte little-endian CRC-32 checksum of the uncompressed input bytes right after the original size (making the header 17 bytes in all modes), computed bit by bit with reflected polynomial `0xEDB88320`.
 - **Other options:** Using a simple byte sum / XOR checksum, or keeping a 256-entry CRC lookup table.
-- **Why this one was chosen:** Without a checksum, a single flipped bit in packed Huffman codes frequently produces another valid codeword sequence of the exact same byte length, silently corrupting the restored file. A simple byte sum misses swapped bytes and compensating bit flips, whereas CRC-32 catches all single-bit, double-bit, and burst errors up to 32 bits. Computing it bit by bit avoids a 1 KB table and keeps the implementation concise.
+- **Why this one was chosen:** Without a checksum, a single flipped bit in packed Huffman codes frequently produces another valid codeword sequence of the exact same byte length, silently corrupting the restored file. A simple byte sum misses swapped bytes and compensating bit flips, whereas CRC-32 checks the restored bytes. Different inputs can share a checksum, and a change to archive metadata that preserves those bytes can pass this check. Computing it bit by bit avoids a 1 KB table and keeps the implementation concise.
 - **Cost:** 4 extra bytes in every header and `8 * n` bit iterations when compressing or decompressing.
-- **Why it matters to this project:** Guarantees that any single-bit flip anywhere in a compressed file is detected before writing the output file.
+- **Why it matters to this project:** Checks restored content before replacing the output. The test suite rejects all 216 single-bit flips in the abracadabra archive.
 
 ## 17. Depth Limit of 92 and Skipping the Code Table on Decode
 

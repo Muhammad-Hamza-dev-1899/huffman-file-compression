@@ -35,8 +35,7 @@ void MinHeap::siftUp(int index) {
 void MinHeap::siftDown(int index) {
     int totalNodes = static_cast<int>(nodes.size());
 
-    // We push the node down until both children are within bounds and neither
-    // child is smaller than the current node.
+    // We push the node down until none of its existing children is smaller.
     while (true) {
         int leftChild = 2 * index + 1;
         int rightChild = 2 * index + 2;
@@ -45,6 +44,8 @@ void MinHeap::siftDown(int index) {
         if (leftChild < totalNodes && isSmaller(nodes[leftChild], nodes[smallest])) {
             smallest = leftChild;
         }
+        // By now, smallest can already be the left child's index.
+        // E.g. for parent 8 and children 3 and 5, we compare 5 with 3 here, not with 8.
         if (rightChild < totalNodes && isSmaller(nodes[rightChild], nodes[smallest])) {
             smallest = rightChild;
         }

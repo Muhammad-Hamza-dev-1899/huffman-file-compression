@@ -19,5 +19,6 @@ HuffmanNode::HuffmanNode(uint64_t nodeFrequency, int nodeOrder, HuffmanNode* lef
 }
 
 bool HuffmanNode::isLeaf() const {
+    // Since we store our symbols at the leaves, we check that BOTH children are missing.
     return left == nullptr && right == nullptr;
 }

@@ -15,6 +15,8 @@ int BitReader::readBit() {
         throw runtime_error("Unexpected end of bit stream at byte offset " + to_string(byteIndex) + ".");
     }
 
+    // Since bitIndex starts from 0, we shift by 7 to read the first bit.
+    // For the last bit, bitIndex = 7, so we shift by 7 - 7 = 0.
     int bit = (data[byteIndex] >> (7 - bitIndex)) & 1;
     bitIndex++;
     if (bitIndex == 8) {

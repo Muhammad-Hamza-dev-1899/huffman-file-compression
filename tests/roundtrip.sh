@@ -329,3 +329,40 @@ expect_fail "show words missing input" "$HUFF" show --words
 expect_fail "show unknown flag" "$HUFF" show --unknown "$TMP_DIR/abra.bin"
 
 echo "Status          : all roundtrip and error tests passed"
+
+echo "=== Preserving existing output on failed writes ==="
+python3 - "$HUFF" "$TMP_DIR" <<'PY'
+import os
+from pathlib import Path
+import resource
+import signal
+import subprocess
+import sys
+
+huff, folder = sys.argv[1], Path(sys.argv[2])
+dest = folder / 'existing'
+dest.write_bytes(b'keep these bytes')
+
+def limit_output():
+    # Allow the first 5 bytes through so the next write fails partway through the file.
+    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (5, 5))
+
+for command, source in [('compress', 'abra.bin'), ('decompress', 'abra_byte.huf')]:
+    args = [huff, command, folder / source, dest]
+    result = subprocess.run(args, capture_output=True, preexec_fn=limit_output)
+    assert result.returncode == 1 and b'Cannot write' in result.stderr, result
+    assert dest.read_bytes() == b'keep these bytes'
+    assert not list(folder.glob('.huff-*'))
+
+link = folder / 'link'
+link.symlink_to(dest)
+assert subprocess.run([huff, 'compress', folder / 'abra.bin', link], capture_output=True).returncode == 1
+assert link.is_symlink() and dest.read_bytes() == b'keep these bytes'
+os.link(dest, folder / 'old')
+subprocess.run([huff, 'decompress', folder / 'abra_byte.huf', dest], check=True, capture_output=True)
+assert dest.read_bytes() == b'abracadabra'
+assert (folder / 'old').read_bytes() == b'keep these bytes'
+assert not list(folder.glob('.huff-*'))
+PY
+echo "Output preservation checks passed"

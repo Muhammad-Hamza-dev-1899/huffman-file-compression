@@ -4,7 +4,12 @@ A C++17 command-line file compressor and decompressor using Huffman coding, buil
 
 ## Group members
 
-
+| Name | CMS ID | Proposed responsibility |
+|---|---|---|
+| Ali Abbas | 557923 | Bit packing, file format, CRC-32 and CLI tests |
+| Shunzab Asad | 546167 | Huffman tree, prefix codes and entropy analysis |
+| Aayan Aamir | 543902 | Hash table, tokenization and word mode |
+| Muhammad Hamza | 546261 | Min-heap, sorted list and benchmark comparison |
 
 ## Features
 
@@ -14,14 +19,19 @@ A C++17 command-line file compressor and decompressor using Huffman coding, buil
 - **Tree and structure inspection (`show`)**: Displays byte frequencies, heap merges, a sideways ASCII tree diagram, and prefix-free codes. Optional `--steps` logs every heap array state (for up to 16 distinct symbols), and `--words` prints `HashTable` load/chain metrics and the top 10 words via a bounded `MinHeap`.
 - **Strict verification and error handling**: Rejects missing files, directory inputs, identical input/output paths, unwritable outputs, invalid signatures, unknown modes, trees deeper than 92, non-zero padding bits, trailing bytes, oversized decoded output, and CRC-32 mismatches before touching the output file.
 
+### Output files
+
+On Linux both commands write a private temporary file in the destination directory, check the write and close, then rename it into place. This requires directory write permission. Existing outputs must be writable regular files. Symlinks are rejected. Replacement creates a new private file (normally 0600), so existing permissions and hard links do not carry over. This protects against reported write failures, without guaranteeing durability after power loss.
+
 ## Build and Run
 
-Requires `g++` (C++17) and `make` on Linux.
+Requires `g++` (C++17) and `make` on Linux. Tests use 64-bit GCC, GNU ld, Bash, GNU coreutils and Python 3.
 
 ```bash
 make            # Build ./huff with -std=c++17 -Wall -Wextra -O2
 make test       # Run all unit tests and round-trip/error checks
 make sanitize   # Build and run all tests with ASan + UBSan in build-sanitize/
+python3 tests/verify_results.py  # Compare against the independent encoder
 make bench      # Build and run MinHeap vs. SortedList queue benchmark
 make clean      # Remove build/, build-sanitize/, test binaries, and ./huff
 ```
@@ -94,9 +104,9 @@ include/   HuffmanNode.h  MinHeap.h  SortedList.h  HashTable.h
            HuffmanTree.h  BitWriter.h  BitReader.h  Checksum.h  Compressor.h
 src/       matching .cpp files, plus main.cpp
 tests/     test_heap.cpp  test_list.cpp  test_hash.cpp  test_tree.cpp
-           test_bits.cpp  roundtrip.sh
+           test_bits.cpp  test_failures.cpp  roundtrip.sh  verify_results.py
 bench/     compare_queues.cpp
-docs/      DECISIONS.md  COMPLEXITY.md  WALKTHROUGH.md  RESULTS.md
+docs/      DECISIONS.md  COMPLEXITY.md  WALKTHROUGH.md  RESULTS.md  REVIEW.md
 Makefile   README.md   .gitignore
 ```
 
@@ -106,3 +116,4 @@ Makefile   README.md   .gitignore
 - [Complexity Analysis](docs/COMPLEXITY.md)
 - [Benchmark and Compression Results](docs/RESULTS.md)
 - [Code Walkthrough and Viva Guide](docs/WALKTHROUGH.md)
+- [Independent checks and review findings](docs/REVIEW.md)

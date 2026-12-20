@@ -61,6 +61,8 @@ HuffmanNode* SortedList::extractMin() {
     ListNode* frontNode = head;
     HuffmanNode* minimumNode = frontNode->data;
     head = head->next;
+    // We only delete the list node here. We still need the Huffman node
+    // as a child when we merge the two minimum frequencies.
     delete frontNode;
     nodeCount--;
 

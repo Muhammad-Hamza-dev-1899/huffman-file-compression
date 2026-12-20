@@ -13,6 +13,7 @@ uint32_t computeCrc32(const vector<uint8_t>& bytes) {
     // We process each byte bit by bit with the reflected polynomial 0xEDB88320
     // instead of keeping a lookup table.
     for (size_t i = 0; i < bytes.size(); i++) {
+        // Now we process all 8 bits of the current byte, even if the byte itself is 0.
         crc ^= static_cast<uint32_t>(bytes[i]);
         for (int bit = 0; bit < 8; bit++) {
             if ((crc & 1U) != 0U) {

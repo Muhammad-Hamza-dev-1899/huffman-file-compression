@@ -1,5 +1,6 @@
 #include "HashTable.h"
 #include <stdexcept>
+#include <memory>
 
 using namespace std;
 
@@ -50,6 +51,8 @@ void HashTable::rehash() {
     for (size_t i = 0; i < orderedEntries.size(); i++) {
         HashEntry* entry = orderedEntries[i];
         size_t newIndex = static_cast<size_t>(computeHash(entry->key) % newBucketCount);
+        // E.g. 19 % 16 gives us 3, whereas 19 % 32 gives us 19.
+        // So we have to calculate the index again for each and every key.
         entry->next = newBuckets[newIndex];
         newBuckets[newIndex] = entry;
     }
@@ -74,9 +77,12 @@ void HashTable::increment(const string& key) {
     }
 
     int order = static_cast<int>(orderedEntries.size());
-    HashEntry* newEntry = new HashEntry{key, 1, order, buckets[static_cast<size_t>(bucketIndex)]};
-    buckets[static_cast<size_t>(bucketIndex)] = newEntry;
-    orderedEntries.push_back(newEntry);
+    // First of all, we have to store the address in orderedEntries since our destructor uses it.
+    // If push_back fails, unique_ptr automatically deletes the entry and our chain stays the same.
+    HashEntry*& head = buckets[static_cast<size_t>(bucketIndex)];
+    unique_ptr<HashEntry> newEntry(new HashEntry{key, 1, order, head});
+    orderedEntries.push_back(newEntry.get());
+    head = newEntry.release();
 }
 
 bool HashTable::contains(const string& key) const {

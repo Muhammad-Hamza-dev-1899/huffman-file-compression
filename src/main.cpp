@@ -32,6 +32,7 @@ int main(int argc, char* argv[]) {
                         "Unknown compress option '" + option + "'. Expected --words."
                     );
                 }
+                // Since argv[2] contains --words, our input and output paths are now at indices 3 and 4.
                 Compressor::compressFile(argv[3], argv[4], true);
                 return 0;
             }
